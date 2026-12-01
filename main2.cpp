@@ -2965,7 +2965,8 @@ InventoryLayout calculateInventoryLayout(int screenW, int screenH) {
     layout.resolutionScale = std::min(
         static_cast<float>(screenW) / 1920.0f,
         static_cast<float>(screenH) / 1080.0f);
-    layout.scale = 2.6f * layout.resolutionScale;
+    // Enlarge the complete inventory UI by 50% while preserving resolution scaling.
+    layout.scale = 3.9f * layout.resolutionScale;
 
     layout.width = static_cast<int>(std::lround(195.0f * layout.scale));
     layout.height = static_cast<int>(std::lround(136.0f * layout.scale));
@@ -3001,6 +3002,7 @@ void renderInventory(int screenW, int screenH) {
     if (!inventoryTexture) return;
     
     const InventoryLayout layout = calculateInventoryLayout(screenW, screenH);
+    const float inventoryUiScale = layout.scale / 2.6f;
     const int INV_W = layout.width;
     const int INV_H = layout.height;
     const int posX = layout.x;
@@ -3188,9 +3190,9 @@ void renderInventory(int screenW, int screenH) {
                 std::string countStr = std::to_string(playerInventoryItems[idx].count);
                 drawMinecraftText(
                     countStr,
-                    x + slotW - measureMinecraftTextWidth(countStr, 1.5f * layout.resolutionScale) - static_cast<int>(std::lround(2.0f * layout.resolutionScale)),
-                    y + slotH - static_cast<int>(std::lround(12.0f * layout.resolutionScale)),
-                    1.5f * layout.resolutionScale, screenW, screenH,
+                    x + slotW - measureMinecraftTextWidth(countStr, 1.5f * inventoryUiScale) - static_cast<int>(std::lround(2.0f * inventoryUiScale)),
+                    y + slotH - static_cast<int>(std::lround(12.0f * inventoryUiScale)),
+                    1.5f * inventoryUiScale, screenW, screenH,
                     glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
         }
@@ -3205,7 +3207,7 @@ void renderInventory(int screenW, int screenH) {
         if (playerInventoryItems[invIdx].blockType == 0) continue;
         
         const int itemId = playerInventoryItems[invIdx].blockType;
-        const int x = hbStartX + i * slotW + static_cast<int>(std::lround(8.0f * layout.resolutionScale));
+        const int x = hbStartX + i * slotW + static_cast<int>(std::lround(8.0f * inventoryUiScale));
         const int y = hbStartY;
         const int itemPadding = std::max(1, std::min(slotW, slotH) / 8);
         const int itemSize = std::max(8, std::min(slotW, slotH) - itemPadding * 2);
@@ -3252,9 +3254,9 @@ void renderInventory(int screenW, int screenH) {
             std::string countStr = std::to_string(playerInventoryItems[invIdx].count);
             drawMinecraftText(
                 countStr,
-                x + slotW - measureMinecraftTextWidth(countStr, 1.5f * layout.resolutionScale) - static_cast<int>(std::lround(8.0f * layout.resolutionScale)),
-                y + slotH - static_cast<int>(std::lround(24.0f * layout.resolutionScale)),
-                2.1f * layout.resolutionScale, screenW, screenH,
+                x + slotW - measureMinecraftTextWidth(countStr, 1.5f * inventoryUiScale) - static_cast<int>(std::lround(8.0f * inventoryUiScale)),
+                y + slotH - static_cast<int>(std::lround(24.0f * inventoryUiScale)),
+                2.1f * inventoryUiScale, screenW, screenH,
                 glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
     }

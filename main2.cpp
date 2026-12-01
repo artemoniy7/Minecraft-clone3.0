@@ -961,6 +961,27 @@ struct LightRegion {
     int minZ, maxZ;
 };
 
+// Block-light edits are processed over multiple frames so placing a lamp
+// cannot monopolize the game thread with a complete BFS traversal.
+struct BlockLightChange {
+    int x, y, z;
+    int oldEmission, newEmission;
+};
+
+struct BlockLightUpdateJob {
+    bool active = false;
+    bool removing = true;
+    bool hasChanges = false;
+    int x = 0, y = 0, z = 0;
+    int oldEmission = 0, newEmission = 0;
+    LightRegion changedRegion{};
+    std::queue<LightNode> removalQueue;
+    std::queue<LightNode> addQueue;
+};
+
+std::queue<BlockLightChange> pendingBlockLightChanges;
+BlockLightUpdateJob activeBlockLightUpdate;
+
 uint8_t computeSphericalBlockLight(int x, int y, int z, int sourceX, int sourceY, int sourceZ, int radius) {
     if (radius <= 0) return 0;
 
@@ -1084,10 +1105,12 @@ void propagateBlockLightGlobal(std::queue<LightNode>& queue) {
             if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
 
             int blockId = getBlockAt(nx, ny, nz);
-            if (isOpaque(blockId)) continue;
-
+            int opacity = getLightOpacity(blockId);
+            if (opacity > MAX_LIGHT) continue;
+            const int attenuation = std::max(1, opacity);
+            if (node.light <= attenuation) continue;
             uint8_t current = getBlockLightAt(nx, ny, nz);
-            uint8_t newLight = propagatedLight;
+            uint8_t newLight = static_cast<uint8_t>(node.light - attenuation);
 
             if (newLight > current && newLight > 0) {
                 setBlockLightAt(nx, ny, nz, newLight);
@@ -3710,141 +3733,85 @@ struct Chunk {
         return aoLevels[occlusion];
     }
 
-    // Вычисление освещённости вершины (использует глобальные функции для соседних чанков)
+    // Sample the four light cells touching this specific face vertex.
+    // The old side-face path averaged one fixed set of four cells for every
+    // vertex, flattening light gradients on walls and complex geometry.
     float getVertexLight(int lx, int ly, int lz, const glm::vec3& normal, const glm::vec3& vertexOffset, const std::array<glm::ivec3,4>& neighborOffsets) {
+        (void)neighborOffsets;
         int wx = pos.x * CHUNK_SIZE_X + lx;
         int wz = pos.y * CHUNK_SIZE_Z + lz;
         float ao = getVertexAO(lx, ly, lz, normal, vertexOffset);
-        auto boostedLight = [](uint8_t skyLight, uint8_t blockLight) {
-            float boostedBlockLight = glm::min(static_cast<float>(MAX_LIGHT), blockLight * 1.1f);
-            float dominant = glm::max(static_cast<float>(skyLight), boostedBlockLight);
-            return dominant / static_cast<float>(MAX_LIGHT);
-        };
-    
-        if (normal.y > 0.5f) {
-            // Верхняя грань - сэмплируем 4 точки над блоком
-            int sampleY = ly + 1;
-            if (sampleY < 0 || sampleY >= CHUNK_SIZE_Y) return 1.0f;
-    
-            int sx = (vertexOffset.x >= 0.0f) ? 1 : -1;
-            int sz = (vertexOffset.z >= 0.0f) ? 1 : -1;
-    
-            float totalLight = 0.0f;
-            int count = 0;
-    
-            const int offsets[4][2] = {
-                {0, 0},
-                {sx, 0},
-                {0, sz},
-                {sx, sz}
-            };
-    
-            for (int i = 0; i < 4; ++i) {
-                int sampleWX = wx + offsets[i][0];
-                int sampleWZ = wz + offsets[i][1];
-                uint8_t sl = getSkyLightAt(sampleWX, sampleY, sampleWZ);
-                uint8_t bl = getBlockLightAt(sampleWX, sampleY, sampleWZ);
-                totalLight += boostedLight(sl, bl);
-                count++;
-            }
-    
-            float baseLight = count > 0 ? totalLight / count : 1.0f;
-            return baseLight * ao;
-        }
-    
-        if (normal.y < -0.5f) {
-            // Нижняя грань - ТОЖЕ сэмплируем 4 точки под блоком
-            int sampleY = ly - 1;
-            if (sampleY < 0 || sampleY >= CHUNK_SIZE_Y) return 0.0f;
-    
-            int sx = (vertexOffset.x >= 0.0f) ? 1 : -1;
-            int sz = (vertexOffset.z >= 0.0f) ? 1 : -1;
-    
-            float totalLight = 0.0f;
-            int count = 0;
-    
-            const int offsets[4][2] = {
-                {0, 0},
-                {sx, 0},
-                {0, sz},
-                {sx, sz}
-            };
-    
-            for (int i = 0; i < 4; ++i) {
-                int sampleWX = wx + offsets[i][0];
-                int sampleWZ = wz + offsets[i][1];
-                uint8_t sl = getSkyLightAt(sampleWX, sampleY, sampleWZ);
-                uint8_t bl = getBlockLightAt(sampleWX, sampleY, sampleWZ);
-                totalLight += boostedLight(sl, bl);
-                count++;
-            }
-    
-            float baseLight = count > 0 ? totalLight / count : 0.0f;
-            return baseLight * ao;
-        }
-    
-        // Боковые грани - используем neighborOffsets (уже 4 точки)
-        float totalLight = 0.0f;
-        int count = 0;
-        for (const auto& off : neighborOffsets) {
-            int nx = lx + off.x, ny = ly + off.y, nz = lz + off.z;
-            int sampleWX = pos.x * CHUNK_SIZE_X + nx;
-            int sampleWZ = pos.y * CHUNK_SIZE_Z + nz;
-            if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
-            uint8_t sl = getSkyLightAt(sampleWX, ny, sampleWZ);
-            uint8_t bl = getBlockLightAt(sampleWX, ny, sampleWZ);
-            totalLight += boostedLight(sl, bl);
-            count++;
-        }
-        float baseLight = count > 0 ? totalLight / count : 1.0f;
-        return baseLight * ao;
-    }
 
-    float getWaterDepthFactor(int lx, int ly, int lz) const {
-        int wx = pos.x * CHUNK_SIZE_X + lx;
-        int wz = pos.y * CHUNK_SIZE_Z + lz;
-        int depth = 0;
-        for (int sy = ly; sy >= 0 && depth < 12; --sy) {
-            if (getBlockAtForMesh(wx, sy, wz) != 5) break;
-            ++depth;
+        int baseX = wx + static_cast<int>(normal.x);
+        int baseY = ly + static_cast<int>(normal.y);
+        int baseZ = wz + static_cast<int>(normal.z);
+        int ax = 0, ay = 0, az = 0;
+        int bx = 0, by = 0, bz = 0;
+
+        if (std::abs(normal.x) > 0.5f) {
+            ay = vertexOffset.y >= 0.0f ? 1 : -1;
+            bz = vertexOffset.z >= 0.0f ? 1 : -1;
+        } else if (std::abs(normal.y) > 0.5f) {
+            ax = vertexOffset.x >= 0.0f ? 1 : -1;
+            bz = vertexOffset.z >= 0.0f ? 1 : -1;
+        } else {
+            ax = vertexOffset.x >= 0.0f ? 1 : -1;
+            by = vertexOffset.y >= 0.0f ? 1 : -1;
         }
-        return glm::clamp(static_cast<float>(depth) / 12.0f, 0.0f, 1.0f);
+
+        if (baseY < 0) return 0.0f;
+        if (baseY >= CHUNK_SIZE_Y) return normal.y > 0.5f ? ao : 0.0f;
+
+        auto sample = [&](int ox, int oy, int oz) {
+            uint8_t sky = getSkyLightAt(baseX + ox, baseY + oy, baseZ + oz);
+            uint8_t block = getBlockLightAt(baseX + ox, baseY + oy, baseZ + oz);
+            float boostedBlock = glm::min(static_cast<float>(MAX_LIGHT), block * 1.1f);
+            return glm::max(static_cast<float>(sky), boostedBlock) / static_cast<float>(MAX_LIGHT);
+        };
+
+        float light = (
+            sample(0, 0, 0) +
+            sample(ax, ay, az) +
+            sample(bx, by, bz) +
+            sample(ax + bx, ay + by, az + bz)
+        ) * 0.25f;
+        return light * ao;
     }
 
     float getVertexBlockLight(int lx, int ly, int lz, const glm::vec3& normal, const glm::vec3& vertexOffset, const std::array<glm::ivec3,4>& neighborOffsets) {
+        (void)neighborOffsets;
         int wx = pos.x * CHUNK_SIZE_X + lx;
         int wz = pos.y * CHUNK_SIZE_Z + lz;
 
-        auto normBlock = [](uint8_t blockLight) {
-            return static_cast<float>(blockLight) / static_cast<float>(MAX_LIGHT);
+        int baseX = wx + static_cast<int>(normal.x);
+        int baseY = ly + static_cast<int>(normal.y);
+        int baseZ = wz + static_cast<int>(normal.z);
+        int ax = 0, ay = 0, az = 0;
+        int bx = 0, by = 0, bz = 0;
+
+        if (std::abs(normal.x) > 0.5f) {
+            ay = vertexOffset.y >= 0.0f ? 1 : -1;
+            bz = vertexOffset.z >= 0.0f ? 1 : -1;
+        } else if (std::abs(normal.y) > 0.5f) {
+            ax = vertexOffset.x >= 0.0f ? 1 : -1;
+            bz = vertexOffset.z >= 0.0f ? 1 : -1;
+        } else {
+            ax = vertexOffset.x >= 0.0f ? 1 : -1;
+            by = vertexOffset.y >= 0.0f ? 1 : -1;
+        }
+
+        auto sample = [&](int ox, int oy, int oz) {
+            return static_cast<float>(getBlockLightAt(
+                baseX + ox, baseY + oy, baseZ + oz
+            )) / static_cast<float>(MAX_LIGHT);
         };
 
-        if (normal.y > 0.5f || normal.y < -0.5f) {
-            int sampleY = normal.y > 0.5f ? ly + 1 : ly - 1;
-            if (sampleY < 0 || sampleY >= CHUNK_SIZE_Y) return 0.0f;
-            int sx = (vertexOffset.x >= 0.0f) ? 1 : -1;
-            int sz = (vertexOffset.z >= 0.0f) ? 1 : -1;
-            const int offsets[4][2] = {{0,0},{sx,0},{0,sz},{sx,sz}};
-            float total = 0.0f;
-            for (int i = 0; i < 4; ++i) {
-                int sampleWX = wx + offsets[i][0];
-                int sampleWZ = wz + offsets[i][1];
-                total += normBlock(getBlockLightAt(sampleWX, sampleY, sampleWZ));
-            }
-            return total * 0.25f;
-        }
-
-        float total = 0.0f;
-        int count = 0;
-        for (const auto& off : neighborOffsets) {
-            int nx = lx + off.x, ny = ly + off.y, nz = lz + off.z;
-            int sampleWX = pos.x * CHUNK_SIZE_X + nx;
-            int sampleWZ = pos.y * CHUNK_SIZE_Z + nz;
-            if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
-            total += normBlock(getBlockLightAt(sampleWX, ny, sampleWZ));
-            ++count;
-        }
-        return count > 0 ? total / count : 0.0f;
+        return (
+            sample(0, 0, 0) +
+            sample(ax, ay, az) +
+            sample(bx, by, bz) +
+            sample(ax + bx, ay + by, az + bz)
+        ) * 0.25f;
     }
 
     void buildMesh() {
@@ -4139,113 +4106,163 @@ void rebuildBlockLightRegion(const LightRegion& rawRegion) {
 }
 
 void updateBlockLightIncremental(int x, int y, int z, int oldEmission, int newEmission) {
-    const int dirs[6][3] = {
+    pendingBlockLightChanges.push({x, y, z, oldEmission, newEmission});
+}
+
+void processPendingBlockLightUpdates(int maxNodesPerFrame) {
+    if (maxNodesPerFrame <= 0) return;
+
+    static const int dirs[6][3] = {
         {1,0,0}, {-1,0,0},
         {0,1,0}, {0,-1,0},
         {0,0,1}, {0,0,-1}
     };
 
-    struct RemovalNode {
-        int x, y, z;
-        uint8_t light;
-    };
+    int processedNodes = 0;
+    while (processedNodes < maxNodesPerFrame) {
+        if (!activeBlockLightUpdate.active) {
+            if (pendingBlockLightChanges.empty()) break;
 
-    std::queue<RemovalNode> removalQueue;
-    std::queue<LightNode> addQueue;
-    LightRegion changedRegion{x, x, y, y, z, z};
-    bool hasLightChanges = false;
-    auto markLightChanged = [&](int cx, int cy, int cz) {
-        hasLightChanges = true;
-        changedRegion.minX = std::min(changedRegion.minX, cx);
-        changedRegion.maxX = std::max(changedRegion.maxX, cx);
-        changedRegion.minY = std::min(changedRegion.minY, cy);
-        changedRegion.maxY = std::max(changedRegion.maxY, cy);
-        changedRegion.minZ = std::min(changedRegion.minZ, cz);
-        changedRegion.maxZ = std::max(changedRegion.maxZ, cz);
-    };
+            BlockLightChange change = pendingBlockLightChanges.front();
+            pendingBlockLightChanges.pop();
 
-    if (oldEmission > 0) {
-        uint8_t startLight = std::max<uint8_t>(getBlockLightAt(x, y, z), static_cast<uint8_t>(std::min(oldEmission, MAX_LIGHT)));
-        setBlockLightAt(x, y, z, 0);
-        markLightChanged(x, y, z);
-        removalQueue.push({x, y, z, startLight});
-    }
+            activeBlockLightUpdate = BlockLightUpdateJob{};
+            activeBlockLightUpdate.active = true;
+            activeBlockLightUpdate.x = change.x;
+            activeBlockLightUpdate.y = change.y;
+            activeBlockLightUpdate.z = change.z;
+            activeBlockLightUpdate.oldEmission = change.oldEmission;
+            activeBlockLightUpdate.newEmission = change.newEmission;
+            activeBlockLightUpdate.changedRegion = {
+                change.x, change.x, change.y, change.y, change.z, change.z
+            };
 
-    const int MAX_REMOVAL_ITERATIONS = 50000;
-    int removalIterations = 0;
-    while (!removalQueue.empty() && removalIterations < MAX_REMOVAL_ITERATIONS) {
-        ++removalIterations;
-        RemovalNode node = removalQueue.front();
-        removalQueue.pop();
-
-        for (int i = 0; i < 6; ++i) {
-            int nx = node.x + dirs[i][0];
-            int ny = node.y + dirs[i][1];
-            int nz = node.z + dirs[i][2];
-            if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
-
-            uint8_t neighborLight = getBlockLightAt(nx, ny, nz);
-            if (neighborLight == 0) continue;
-
-            int blockId = getBlockAt(nx, ny, nz);
-            int emission = (blockId >= 0 && blockId < 256) ? blockLightEmission[blockId] : 0;
-            if (emission > 0 && neighborLight <= emission) {
-                addQueue.push({nx, ny, nz, nx, ny, nz, emission, static_cast<uint8_t>(std::min(emission, MAX_LIGHT))});
-                continue;
-            }
-
-            if (neighborLight < node.light) {
-                setBlockLightAt(nx, ny, nz, 0);
-                markLightChanged(nx, ny, nz);
-                removalQueue.push({nx, ny, nz, neighborLight});
+            if (change.oldEmission > 0) {
+                uint8_t startLight = std::max<uint8_t>(
+                    getBlockLightAt(change.x, change.y, change.z),
+                    static_cast<uint8_t>(std::min(change.oldEmission, MAX_LIGHT))
+                );
+                setBlockLightAt(change.x, change.y, change.z, 0);
+                activeBlockLightUpdate.hasChanges = true;
+                activeBlockLightUpdate.removalQueue.push({
+                    change.x, change.y, change.z,
+                    change.x, change.y, change.z,
+                    change.oldEmission, startLight
+                });
             } else {
-                addQueue.push({nx, ny, nz, nx, ny, nz, neighborLight, neighborLight});
+                activeBlockLightUpdate.removing = false;
             }
         }
-    }
 
-    if (newEmission > 0) {
-        uint8_t sourceLight = static_cast<uint8_t>(std::min(newEmission, MAX_LIGHT));
-        setBlockLightAt(x, y, z, sourceLight);
-        markLightChanged(x, y, z);
-        addQueue.push({x, y, z, x, y, z, newEmission, sourceLight});
-    }
+        BlockLightUpdateJob& job = activeBlockLightUpdate;
 
-    const int MAX_ADD_ITERATIONS = 50000;
-    int addIterations = 0;
-    while (!addQueue.empty() && addIterations < MAX_ADD_ITERATIONS) {
-        ++addIterations;
-        LightNode node = addQueue.front();
-        addQueue.pop();
-
-        if (node.light <= 1) continue;
-        uint8_t propagatedLight = static_cast<uint8_t>(node.light - 1);
-
-        for (int i = 0; i < 6; ++i) {
-            int nx = node.x + dirs[i][0];
-            int ny = node.y + dirs[i][1];
-            int nz = node.z + dirs[i][2];
-            if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
-
-            int blockId = getBlockAt(nx, ny, nz);
-            if (isOpaque(blockId)) continue;
-
-            uint8_t current = getBlockLightAt(nx, ny, nz);
-            if (propagatedLight > current) {
-                setBlockLightAt(nx, ny, nz, propagatedLight);
-                markLightChanged(nx, ny, nz);
-                addQueue.push({nx, ny, nz, node.sourceX, node.sourceY, node.sourceZ, node.radius, propagatedLight});
+        if (job.removing && job.removalQueue.empty()) {
+            job.removing = false;
+            if (job.newEmission > 0) {
+                uint8_t sourceLight = static_cast<uint8_t>(std::min(job.newEmission, MAX_LIGHT));
+                setBlockLightAt(job.x, job.y, job.z, sourceLight);
+                job.hasChanges = true;
+                job.addQueue.push({
+                    job.x, job.y, job.z, job.x, job.y, job.z,
+                    job.newEmission, sourceLight
+                });
             }
         }
-    }
 
-    if (hasLightChanges) {
-        changedRegion.minY = 0;
-        changedRegion.maxY = CHUNK_SIZE_Y - 1;
-        scheduleChunkMeshRebuildRegion(changedRegion);
+        if (job.removing && !job.removalQueue.empty()) {
+            RemovalNode node = job.removalQueue.front();
+            job.removalQueue.pop();
+            ++processedNodes;
+
+            for (int i = 0; i < 6; ++i) {
+                int nx = node.x + dirs[i][0];
+                int ny = node.y + dirs[i][1];
+                int nz = node.z + dirs[i][2];
+                if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
+
+                uint8_t neighborLight = getBlockLightAt(nx, ny, nz);
+                if (neighborLight == 0) continue;
+
+                int blockId = getBlockAt(nx, ny, nz);
+                int emission = (blockId >= 0 && blockId < 256)
+                    ? blockLightEmission[blockId] : 0;
+
+                if (emission > 0 && neighborLight <= emission) {
+                    job.addQueue.push({
+                        nx, ny, nz, nx, ny, nz, emission,
+                        static_cast<uint8_t>(std::min(emission, MAX_LIGHT))
+                    });
+                    continue;
+                }
+
+                if (neighborLight < node.light) {
+                    setBlockLightAt(nx, ny, nz, 0);
+                    job.hasChanges = true;
+                    job.changedRegion.minX = std::min(job.changedRegion.minX, nx);
+                    job.changedRegion.maxX = std::max(job.changedRegion.maxX, nx);
+                    job.changedRegion.minY = std::min(job.changedRegion.minY, ny);
+                    job.changedRegion.maxY = std::max(job.changedRegion.maxY, ny);
+                    job.changedRegion.minZ = std::min(job.changedRegion.minZ, nz);
+                    job.changedRegion.maxZ = std::max(job.changedRegion.maxZ, nz);
+                    job.removalQueue.push({nx, ny, nz, neighborLight});
+                } else {
+                    job.addQueue.push({
+                        nx, ny, nz, nx, ny, nz,
+                        neighborLight, neighborLight
+                    });
+                }
+            }
+            continue;
+        }
+
+        if (!job.removing && !job.addQueue.empty()) {
+            LightNode node = job.addQueue.front();
+            job.addQueue.pop();
+            ++processedNodes;
+
+            if (node.light > 1) {
+                for (int i = 0; i < 6; ++i) {
+                    int nx = node.x + dirs[i][0];
+                    int ny = node.y + dirs[i][1];
+                    int nz = node.z + dirs[i][2];
+                    if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
+
+                    int blockId = getBlockAt(nx, ny, nz);
+                    int opacity = getLightOpacity(blockId);
+                    if (opacity > MAX_LIGHT) continue;
+
+                    int attenuation = std::max(1, opacity);
+                    if (node.light <= attenuation) continue;
+                    uint8_t propagatedLight = static_cast<uint8_t>(node.light - attenuation);
+                    uint8_t current = getBlockLightAt(nx, ny, nz);
+
+                    if (propagatedLight > current) {
+                        setBlockLightAt(nx, ny, nz, propagatedLight);
+                        job.hasChanges = true;
+                        job.changedRegion.minX = std::min(job.changedRegion.minX, nx);
+                        job.changedRegion.maxX = std::max(job.changedRegion.maxX, nx);
+                        job.changedRegion.minY = std::min(job.changedRegion.minY, ny);
+                        job.changedRegion.maxY = std::max(job.changedRegion.maxY, ny);
+                        job.changedRegion.minZ = std::min(job.changedRegion.minZ, nz);
+                        job.changedRegion.maxZ = std::max(job.changedRegion.maxZ, nz);
+                        job.addQueue.push({
+                            nx, ny, nz, node.sourceX, node.sourceY,
+                            node.sourceZ, node.radius, propagatedLight
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (job.hasChanges) {
+            job.changedRegion.minY = 0;
+            job.changedRegion.maxY = CHUNK_SIZE_Y - 1;
+            scheduleChunkMeshRebuildRegion(job.changedRegion);
+        }
+        activeBlockLightUpdate = BlockLightUpdateJob{};
     }
 }
-
 void rebuildSkyLightRegion(const LightRegion& rawRegion) {
     LightRegion region = rawRegion;
     region.minY = std::max(0, region.minY);
@@ -4555,6 +4572,7 @@ void updateChunksAroundCamera(const glm::vec3& cameraPos, bool loadFromFile) {
     const int integrateBudget = fastChunkLoadingMode ? 24 : 2;
     integratePendingChunkData(integrateBudget);
     processPendingBlockLightRebuilds(fastChunkLoadingMode ? 2 : 1);
+    processPendingBlockLightUpdates(fastChunkLoadingMode ? 1800 : 900);
     processPendingSkyLightColumnUpdates(fastChunkLoadingMode ? 24 : 2);
     processPendingInteractionMeshRebuilds(1);
     processPendingLightMeshRebuilds(fastChunkLoadingMode ? 6 : 4);

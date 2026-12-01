@@ -2997,6 +2997,9 @@ void syncInventoryHotbarFromGameHotbar() {
     }
 }
 
+// Adjust this value to change item preview size inside inventory slots.
+constexpr float INVENTORY_ITEM_PREVIEW_SCALE = 0.78f;
+
 // Рисует инвентарь по центру экрана
 void renderInventory(int screenW, int screenH) {
     if (!inventoryTexture) return;
@@ -3088,8 +3091,8 @@ void renderInventory(int screenW, int screenH) {
             // across columns on non-reference resolutions.
             const int x = listStartX + static_cast<int>(std::lround(col * 18.0f * layout.scale));
             const int y = listStartY + static_cast<int>(std::lround(row * 18.0f * layout.scale));
-            const int itemPadding = std::max(1, std::min(slotW, slotH) / 8);
-            const int itemSize = std::max(8, std::min(slotW, slotH) - itemPadding * 2);
+            const int itemSize = std::max(8, static_cast<int>(std::lround(std::min(slotW, slotH) * INVENTORY_ITEM_PREVIEW_SCALE)));
+            const int itemPadding = std::max(1, (std::min(slotW, slotH) - itemSize) / 2);
             
             const auto it = itemTypes.find(itemId);
             const bool isBlockItem = (it == itemTypes.end()) || it->second.isBlock;
@@ -3145,8 +3148,8 @@ void renderInventory(int screenW, int screenH) {
             const int itemId = playerInventoryItems[idx].blockType;
             const int x = playerInvStartX + col * slotW;
             const int y = playerInvStartY + row * slotH;
-            const int itemPadding = std::max(1, std::min(slotW, slotH) / 8);
-            const int itemSize = std::max(8, std::min(slotW, slotH) - itemPadding * 2);
+            const int itemSize = std::max(8, static_cast<int>(std::lround(std::min(slotW, slotH) * INVENTORY_ITEM_PREVIEW_SCALE)));
+            const int itemPadding = std::max(1, (std::min(slotW, slotH) - itemSize) / 2);
             
             const auto it = itemTypes.find(itemId);
             const bool isBlockItem = (it == itemTypes.end()) || it->second.isBlock;
@@ -3209,8 +3212,8 @@ void renderInventory(int screenW, int screenH) {
         const int itemId = playerInventoryItems[invIdx].blockType;
         const int x = hbStartX + i * slotW + static_cast<int>(std::lround(8.0f * inventoryUiScale));
         const int y = hbStartY;
-        const int itemPadding = std::max(1, std::min(slotW, slotH) / 8);
-        const int itemSize = std::max(8, std::min(slotW, slotH) - itemPadding * 2);
+        const int itemSize = std::max(8, static_cast<int>(std::lround(std::min(slotW, slotH) * INVENTORY_ITEM_PREVIEW_SCALE)));
+        const int itemPadding = std::max(1, (std::min(slotW, slotH) - itemSize) / 2);
         
         const auto it = itemTypes.find(itemId);
         const bool isBlockItem = (it == itemTypes.end()) || it->second.isBlock;
@@ -3320,8 +3323,12 @@ void drawHUD(int screenW, int screenH, float currentTime)
     // HOTBAR SETTINGS
     // =========================================================
 
-    const int SLOT_SIZE = 60;
-    const int SLOT_SPACING = -4;
+    // HUD scale follows the same 1920x1080 reference as the inventory.
+    const float hudScale = std::min(
+        static_cast<float>(screenW) / 1920.0f,
+        static_cast<float>(screenH) / 1080.0f);
+    const int SLOT_SIZE = std::max(1, static_cast<int>(std::lround(90.0f * hudScale)));
+    const int SLOT_SPACING = static_cast<int>(std::lround(-6.0f * hudScale));
     const int HOTBAR_SLOTS = 9;
 
     const int totalWidth =
@@ -3329,7 +3336,7 @@ void drawHUD(int screenW, int screenH, float currentTime)
         (HOTBAR_SLOTS - 1) * SLOT_SPACING;
 
     const int startX = (screenW - totalWidth) / 2;
-    const int startY = screenH - SLOT_SIZE - 5;
+    const int startY = screenH - SLOT_SIZE - static_cast<int>(std::lround(5.0f * hudScale));
 
     // =========================================================
     // SAVE OPENGL STATE
@@ -3373,10 +3380,10 @@ void drawHUD(int screenW, int screenH, float currentTime)
         int selX = startX + currentHotbarSlot * (SLOT_SIZE + SLOT_SPACING);
 
         drawRectangle(
-            selX - 4,
-            startY - 4,
-            SLOT_SIZE + 8,
-            SLOT_SIZE + 8,
+            selX - static_cast<int>(std::lround(6.0f * hudScale)),
+            startY - static_cast<int>(std::lround(6.0f * hudScale)),
+            SLOT_SIZE + static_cast<int>(std::lround(12.0f * hudScale)),
+            SLOT_SIZE + static_cast<int>(std::lround(12.0f * hudScale)),
             hotbarSelTexture,
             screenW,
             screenH
@@ -3388,7 +3395,7 @@ void drawHUD(int screenW, int screenH, float currentTime)
     // =========================================================
 
     glm::mat4 proj = glm::perspective(glm::radians(25.0f), 1.0f, 0.01f, 100.0f);
-    glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 3.5f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::mat4 view = glm::lookAt(glm::vec3(0.0f, 0.0f, 4.2f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 
     // =========================================================
     // DRAW 3D BLOCKS FIRST
@@ -3407,8 +3414,8 @@ void drawHUD(int screenW, int screenH, float currentTime)
 
         const int slotX = startX + i * (SLOT_SIZE + SLOT_SPACING);
         const int slotY = startY;
-        const int itemPadding = 8;
-        const int itemSize = SLOT_SIZE - itemPadding * 2;
+        const int itemPadding = static_cast<int>(std::lround(12.0f * hudScale));
+        const int itemSize = std::max(1, SLOT_SIZE - itemPadding * 2);
 
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_CULL_FACE);
@@ -3420,7 +3427,8 @@ void drawHUD(int screenW, int screenH, float currentTime)
         glUniformMatrix4fv(u_viewLoc, 1, GL_FALSE, glm::value_ptr(view));
         glUniformMatrix4fv(u_projLoc, 1, GL_FALSE, glm::value_ptr(proj));
         glUniform1f(u_sunIntensity_location, 1.0f);
-        glUniform1f(u_ambientBase_location, 0.55f);
+        glUniform1f(u_ambientBase_location, 1.0f);
+        glUniform1i(glGetUniformLocation(shaderProgram, "u_guiPreviewLighting"), 1);
         glUniform1i(u_isWater_location, 0);
 
         int viewportX = slotX + itemPadding;
@@ -3432,11 +3440,12 @@ void drawHUD(int screenW, int screenH, float currentTime)
         glm::mat4 model = glm::mat4(1.0f);
         model = glm::rotate(model, glm::radians(30.0f), glm::vec3(1.0f, 0.0f, 0.0f));
         model = glm::rotate(model, glm::radians(225.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-        model = glm::scale(model, glm::vec3(0.87f));
+        model = glm::scale(model, glm::vec3(1.0f));
         glUniformMatrix4fv(u_modelLoc, 1, GL_FALSE, glm::value_ptr(model));
         
         glDisable(GL_CULL_FACE);
         renderSingleBlockModel(itemId);
+        glUniform1i(glGetUniformLocation(shaderProgram, "u_guiPreviewLighting"), 0);
         glEnable(GL_CULL_FACE);
     }
 
@@ -3470,8 +3479,8 @@ void drawHUD(int screenW, int screenH, float currentTime)
 
         const int slotX = startX + i * (SLOT_SIZE + SLOT_SPACING);
         const int slotY = startY;
-        const int itemPadding = 10;
-        const int itemSize = SLOT_SIZE - itemPadding * 2;
+        const int itemPadding = static_cast<int>(std::lround(12.0f * hudScale));
+        const int itemSize = std::max(1, SLOT_SIZE - itemPadding * 2);
 
         renderItemIconFlat(itemId, slotX + itemPadding, slotY + itemPadding, itemSize, screenW, screenH);
 
@@ -3480,9 +3489,9 @@ void drawHUD(int screenW, int screenH, float currentTime)
             std::string countStr = std::to_string(playerInventoryItems[invIdx].count);
             drawMinecraftText(
                 countStr,
-                slotX + SLOT_SIZE - measureMinecraftTextWidth(countStr, 1.5f) - 14,
-                slotY + SLOT_SIZE - 25,
-                2.4f, screenW, screenH,
+                slotX + SLOT_SIZE - measureMinecraftTextWidth(countStr, 2.25f * hudScale) - static_cast<int>(std::lround(21.0f * hudScale)),
+                slotY + SLOT_SIZE - static_cast<int>(std::lround(37.5f * hudScale)),
+                3.6f * hudScale, screenW, screenH,
                 glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
     }
@@ -3505,9 +3514,9 @@ void drawHUD(int screenW, int screenH, float currentTime)
         std::string countStr = std::to_string(playerInventoryItems[invIdx].count);
         drawMinecraftText(
             countStr,
-            slotX + SLOT_SIZE - measureMinecraftTextWidth(countStr, 1.5f) - 19,
-            slotY + SLOT_SIZE - 25,
-            2.4f, screenW, screenH,
+            slotX + SLOT_SIZE - measureMinecraftTextWidth(countStr, 2.25f * hudScale) - static_cast<int>(std::lround(28.5f * hudScale)),
+            slotY + SLOT_SIZE - static_cast<int>(std::lround(37.5f * hudScale)),
+            3.6f * hudScale, screenW, screenH,
             glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
     }
 
@@ -3521,13 +3530,13 @@ void drawHUD(int screenW, int screenH, float currentTime)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(uiShaderProgram);
 
-    const int HEART_SIZE = 25;
-    const int HEART_SPACING = -3;
+    const int HEART_SIZE = std::max(1, static_cast<int>(std::lround(37.5f * hudScale)));
+    const int HEART_SPACING = static_cast<int>(std::lround(-4.5f * hudScale));
 
     int heartsTotal = MAX_PLAYER_HEALTH / 2;
 
     int heartsX = startX;
-    int heartsY = startY - HEART_SIZE - 6;
+    int heartsY = startY - HEART_SIZE - static_cast<int>(std::lround(9.0f * hudScale));
 
     for (int i = 0; i < heartsTotal; i++)
     {
@@ -3570,10 +3579,10 @@ void drawHUD(int screenW, int screenH, float currentTime)
     // DRAW FOOD BAR (right side of the hotbar, opposite the hearts)
     // =========================================================
     if (foodEmptyTexture) {
-        const int FOOD_SIZE = 25;
-        const int FOOD_SPACING = -3;
+        const int FOOD_SIZE = std::max(1, static_cast<int>(std::lround(37.5f * hudScale)));
+        const int FOOD_SPACING = static_cast<int>(std::lround(-4.5f * hudScale));
         const int foodX = startX + totalWidth - (MAX_PLAYER_FOOD / 2) * (FOOD_SIZE + FOOD_SPACING) + FOOD_SPACING;
-        const int foodY = startY - FOOD_SIZE - 6;
+        const int foodY = startY - FOOD_SIZE - static_cast<int>(std::lround(9.0f * hudScale));
         const bool foodIsLow = playerFood <= 6;
         const float shakePhase = currentTime * 18.0f;
 
@@ -3583,8 +3592,8 @@ void drawHUD(int screenW, int screenH, float currentTime)
             int shakeX = 0;
             int shakeY = 0;
             if (foodIsLow) {
-                shakeX = static_cast<int>(std::round(std::sin(shakePhase + i * 1.7f) * 1.5f));
-                shakeY = static_cast<int>(std::round(std::cos(shakePhase * 1.15f + i * 1.3f) * 1.5f));
+                shakeX = static_cast<int>(std::round(std::sin(shakePhase + i * 1.7f) * 2.25f * hudScale));
+                shakeY = static_cast<int>(std::round(std::cos(shakePhase * 1.15f + i * 1.3f) * 2.25f * hudScale));
             }
 
             drawRectangle(iconX + shakeX, foodY + shakeY, FOOD_SIZE, FOOD_SIZE,

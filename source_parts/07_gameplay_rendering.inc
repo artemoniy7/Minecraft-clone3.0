@@ -1088,16 +1088,6 @@ void updatePlayerHunger(float deltaTime, float horizontalDistance) {
     // Ordinary walking: 0.01 exhaustion per travelled block.
     playerHungerExhaustion += std::max(0.0f, horizontalDistance) * 0.01f;
 
-    // Exhaustion is consumed in Minecraft-style units: saturation is spent first.
-    while (playerHungerExhaustion >= 4.0f) {
-        playerHungerExhaustion -= 4.0f;
-        if (playerSaturation > 0.0f) {
-            playerSaturation = std::max(0.0f, playerSaturation - 1.0f);
-        } else if (playerHunger > 0) {
-            --playerHunger;
-        }
-    }
-
     // Regenerate one health point every four seconds while well-fed.
     if (playerHunger >= 18 && playerHealth > 0 && playerHealth < MAX_PLAYER_HEALTH) {
         hungerRegenerationTimer += deltaTime;
@@ -1108,6 +1098,16 @@ void updatePlayerHunger(float deltaTime, float horizontalDistance) {
         }
     } else {
         hungerRegenerationTimer = 0.0f;
+    }
+
+    // Apply accumulated exhaustion after movement and regeneration.
+    while (playerHungerExhaustion >= 4.0f) {
+        playerHungerExhaustion -= 4.0f;
+        if (playerSaturation > 0.0f) {
+            playerSaturation = std::max(0.0f, playerSaturation - 1.0f);
+        } else if (playerHunger > 0) {
+            --playerHunger;
+        }
     }
 
     // At zero hunger, apply periodic starvation damage (normal-difficulty floor: 1 HP).

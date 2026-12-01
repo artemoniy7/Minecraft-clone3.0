@@ -3052,7 +3052,7 @@ void renderInventory(int screenW, int screenH) {
     
     const glm::mat4 blockPreviewProj = glm::perspective(glm::radians(25.0f), 1.0f, 0.01f, 100.0f);
     const glm::mat4 blockPreviewView = glm::lookAt(
-        glm::vec3(0.0f, 0.0f, 3.5f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::vec3(0.0f, 0.0f, 4.2f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     const glm::mat4 blockPreviewModel = glm::scale(
         glm::rotate(glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(1.0f, 0.0f, 0.0f)),
                     glm::radians(225.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
@@ -3105,13 +3105,15 @@ void renderInventory(int screenW, int screenH) {
                 glUniformMatrix4fv(u_projLoc, 1, GL_FALSE, glm::value_ptr(blockPreviewProj));
                 glUniformMatrix4fv(u_modelLoc, 1, GL_FALSE, glm::value_ptr(blockPreviewModel));
                 glUniform1f(u_sunIntensity_location, 1.0f);
-                glUniform1f(u_ambientBase_location, 0.55f);
+                glUniform1f(u_ambientBase_location, 1.0f);
+                glUniform1i(glGetUniformLocation(shaderProgram, "u_guiPreviewLighting"), 1);
                 glUniform1i(u_isWater_location, 0);
                 
                 int viewportY = screenH - y - slotH + itemPadding;
                 glViewport(x + itemPadding, viewportY, itemSize, itemSize);
                 glClear(GL_DEPTH_BUFFER_BIT);
                 renderSingleBlockModel(itemId);
+                glUniform1i(glGetUniformLocation(shaderProgram, "u_guiPreviewLighting"), 0);
                 
                 glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
                 glDisable(GL_DEPTH_TEST);
@@ -3160,12 +3162,14 @@ void renderInventory(int screenW, int screenH) {
                 glUniformMatrix4fv(u_projLoc, 1, GL_FALSE, glm::value_ptr(blockPreviewProj));
                 glUniformMatrix4fv(u_modelLoc, 1, GL_FALSE, glm::value_ptr(blockPreviewModel));
                 glUniform1f(u_sunIntensity_location, 1.0f);
-                glUniform1f(u_ambientBase_location, 0.55f);
+                glUniform1f(u_ambientBase_location, 1.0f);
+                glUniform1i(glGetUniformLocation(shaderProgram, "u_guiPreviewLighting"), 1);
                 glUniform1i(u_isWater_location, 0);
                 
                 glViewport(x + itemPadding, screenH - (y + itemPadding + itemSize), itemSize, itemSize);
                 glClear(GL_DEPTH_BUFFER_BIT);
                 renderSingleBlockModel(itemId);
+                glUniform1i(glGetUniformLocation(shaderProgram, "u_guiPreviewLighting"), 0);
                 
                 glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
                 glDisable(GL_DEPTH_TEST);
@@ -3222,12 +3226,14 @@ void renderInventory(int screenW, int screenH) {
             glUniformMatrix4fv(u_projLoc, 1, GL_FALSE, glm::value_ptr(blockPreviewProj));
             glUniformMatrix4fv(u_modelLoc, 1, GL_FALSE, glm::value_ptr(blockPreviewModel));
             glUniform1f(u_sunIntensity_location, 1.0f);
-            glUniform1f(u_ambientBase_location, 0.55f);
+            glUniform1f(u_ambientBase_location, 1.0f);
+                glUniform1i(glGetUniformLocation(shaderProgram, "u_guiPreviewLighting"), 1);
             glUniform1i(u_isWater_location, 0);
             
             glViewport(x + itemPadding, screenH - (y + itemPadding + itemSize), itemSize, itemSize);
             glClear(GL_DEPTH_BUFFER_BIT);
             renderSingleBlockModel(itemId);
+                glUniform1i(glGetUniformLocation(shaderProgram, "u_guiPreviewLighting"), 0);
             
             glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
             glDisable(GL_DEPTH_TEST);
@@ -7800,7 +7806,7 @@ const char *fragmentShaderSource = R"(
 #version 330 core
 in vec2 TexCoord; out vec4 FragColor;
 uniform sampler2D ourTexture; uniform float u_time; uniform int u_isWater; uniform int u_isRain;
-uniform vec3 u_sunDir; uniform float u_sunIntensity; uniform float u_ambientBase;
+uniform vec3 u_sunDir; uniform float u_sunIntensity; uniform float u_ambientBase; uniform int u_guiPreviewLighting;
 in vec3 FragPos; in vec3 Normal; in float LightLevel; in float BlockLightLevel; in vec3 BiomeTint;
 void main() {
     vec2 uv = TexCoord;
@@ -7838,7 +7844,14 @@ void main() {
     else if (n.y < -0.5) faceShade = 0.50;
     else if (abs(n.x) > 0.5) faceShade = 0.60;
 
-    float ambientFactor = mix(0.10, 1.0, pow(vertexLight, 1.15));
+    // GUI block previews use bright, stable lighting independent of the world.
+    if (u_guiPreviewLighting == 1) {
+        faceShade = (n.y > 0.5) ? 1.0 : ((n.y < -0.5) ? 0.70 : 0.88);
+    }
+
+    float ambientFactor = (u_guiPreviewLighting == 1)
+        ? 1.0
+        : mix(0.10, 1.0, pow(vertexLight, 1.15));
     float dayFactor = mix(0.55, 1.0, clamp(u_sunIntensity, 0.0, 1.0));
     float sunLighting = u_ambientBase * ambientFactor * faceShade * dayFactor;
 

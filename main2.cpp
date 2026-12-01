@@ -2951,7 +2951,6 @@ struct InventoryLayout {
     int playerInventoryStartY = 0;
     int hotbarStartX = 0;
     int hotbarStartY = 0;
-    int itemSpacing = 0;
     int scrollTrackX = 0;
     int scrollTrackTop = 0;
     int scrollTrackBottom = 0;
@@ -2975,7 +2974,6 @@ InventoryLayout calculateInventoryLayout(int screenW, int screenH) {
 
     layout.slotWidth = static_cast<int>(std::lround(18.0f * layout.scale));
     layout.slotHeight = static_cast<int>(std::lround(18.0f * layout.scale));
-    layout.itemSpacing = std::max(1, static_cast<int>(std::lround(layout.resolutionScale)));
 
     layout.listStartX = layout.x + static_cast<int>(std::lround(8.0f * layout.scale));
     layout.listStartY = layout.y + static_cast<int>(std::lround(17.0f * layout.scale));
@@ -3083,10 +3081,11 @@ void renderInventory(int screenW, int screenH) {
             if (idx < 0 || idx >= static_cast<int>(allItemIds.size())) continue;
             
             const int itemId = allItemIds[idx];
-            const int itemSpacingX = layout.itemSpacing;
-            const int itemSpacingY = layout.itemSpacing;
-            const int x = listStartX + col * (slotW + itemSpacingX);
-            const int y = listStartY + row * (slotH + itemSpacingY);
+            // Calculate each slot offset from the unrounded virtual pitch.
+            // Rounding the pitch once and multiplying it caused cumulative drift
+            // across columns on non-reference resolutions.
+            const int x = listStartX + static_cast<int>(std::lround(col * 18.0f * layout.scale));
+            const int y = listStartY + static_cast<int>(std::lround(row * 18.0f * layout.scale));
             const int itemPadding = std::max(1, std::min(slotW, slotH) / 8);
             const int itemSize = std::max(8, std::min(slotW, slotH) - itemPadding * 2);
             

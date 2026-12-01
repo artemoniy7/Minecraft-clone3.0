@@ -984,8 +984,22 @@ struct BlockLightUpdateJob {
     std::queue<LightNode> addQueue;
 };
 
+struct BlockLightRegionRebuildJob {
+    bool active = false;
+    int stage = 0; // 0: clear, 1: scan sources, 2: propagate
+    LightRegion region{};
+    int x = 0, y = 0, z = 0;
+    int sourceMinX = 0, sourceMaxX = -1;
+    int sourceMinY = 0, sourceMaxY = -1;
+    int sourceMinZ = 0, sourceMaxZ = -1;
+    bool hasChanges = false;
+    std::queue<LightNode> addQueue;
+};
+
 std::queue<BlockLightChange> pendingBlockLightChanges;
 BlockLightUpdateJob activeBlockLightUpdate;
+std::queue<LightRegion> pendingBlockLightRegionRebuilds;
+BlockLightRegionRebuildJob activeBlockLightRegionRebuild;
 
 uint8_t computeSphericalBlockLight(int x, int y, int z, int sourceX, int sourceY, int sourceZ, int radius) {
     if (radius <= 0) return 0;
@@ -1191,6 +1205,7 @@ void addBlockLightInRegion(int x, int y, int z, uint8_t radius, const LightRegio
 }
 
 void rebuildBlockLightRegion(const LightRegion& rawRegion);
+void scheduleBlockLightRegionRebuild(const LightRegion& region);
 void updateBlockLightIncremental(int x, int y, int z, int oldEmission, int newEmission);
 void rebuildSkyLightRegion(const LightRegion& rawRegion);
 void scheduleChunkMeshRebuildRegion(const LightRegion& rawRegion);
@@ -1221,7 +1236,10 @@ void onBlockChangedGlobal(int x, int y, int z, bool updateSkyLight, bool rebuild
     region.minZ = z - maxBlockLightRadius;
     region.maxZ = z + maxBlockLightRadius;
     if (rebuildBlockLight) {
-        rebuildBlockLightRegion(region);
+        // Defer region clearing, source scanning and propagation across frames.
+        // Affected meshes are scheduled when the queued rebuild is complete.
+        scheduleBlockLightRegionRebuild(region);
+        return;
     }
 
     LightRegion meshRegion;
@@ -4289,6 +4307,166 @@ void processPendingBlockLightUpdates(int maxNodesPerFrame) {
         activeBlockLightUpdate = BlockLightUpdateJob{};
     }
 }
+void scheduleBlockLightRegionRebuild(const LightRegion& rawRegion) {
+    LightRegion region = rawRegion;
+    region.minY = std::max(0, region.minY);
+    region.maxY = std::min(CHUNK_SIZE_Y - 1, region.maxY);
+    if (region.minY > region.maxY) return;
+
+    // Merge overlapping queued regions from rapid consecutive block edits.
+    if (!pendingBlockLightRegionRebuilds.empty()) {
+        LightRegion& pending = pendingBlockLightRegionRebuilds.back();
+        const bool overlaps =
+            region.minX <= pending.maxX + 1 && region.maxX + 1 >= pending.minX &&
+            region.minY <= pending.maxY + 1 && region.maxY + 1 >= pending.minY &&
+            region.minZ <= pending.maxZ + 1 && region.maxZ + 1 >= pending.minZ;
+        if (overlaps) {
+            pending.minX = std::min(pending.minX, region.minX);
+            pending.maxX = std::max(pending.maxX, region.maxX);
+            pending.minY = std::min(pending.minY, region.minY);
+            pending.maxY = std::max(pending.maxY, region.maxY);
+            pending.minZ = std::min(pending.minZ, region.minZ);
+            pending.maxZ = std::max(pending.maxZ, region.maxZ);
+            return;
+        }
+    }
+    pendingBlockLightRegionRebuilds.push(region);
+}
+
+void processPendingBlockLightRegionRebuilds(int maxWorkPerFrame) {
+    if (maxWorkPerFrame <= 0) return;
+    // Keep light-emitter changes ordered ahead of opacity-region rebuilds.
+    if (activeBlockLightUpdate.active || !pendingBlockLightChanges.empty()) return;
+
+    static const int dirs[6][3] = {
+        {1,0,0}, {-1,0,0},
+        {0,1,0}, {0,-1,0},
+        {0,0,1}, {0,0,-1}
+    };
+
+    int processed = 0;
+    while (processed < maxWorkPerFrame) {
+        if (!activeBlockLightRegionRebuild.active) {
+            if (pendingBlockLightRegionRebuilds.empty()) break;
+
+            activeBlockLightRegionRebuild = BlockLightRegionRebuildJob{};
+            BlockLightRegionRebuildJob& next = activeBlockLightRegionRebuild;
+            next.active = true;
+            next.region = pendingBlockLightRegionRebuilds.front();
+            pendingBlockLightRegionRebuilds.pop();
+            next.x = next.region.minX;
+            next.y = next.region.minY;
+            next.z = next.region.minZ;
+            next.sourceMinX = next.region.minX - maxBlockLightRadius;
+            next.sourceMaxX = next.region.maxX + maxBlockLightRadius;
+            next.sourceMinY = std::max(0, next.region.minY - maxBlockLightRadius);
+            next.sourceMaxY = std::min(CHUNK_SIZE_Y - 1, next.region.maxY + maxBlockLightRadius);
+            next.sourceMinZ = next.region.minZ - maxBlockLightRadius;
+            next.sourceMaxZ = next.region.maxZ + maxBlockLightRadius;
+        }
+
+        BlockLightRegionRebuildJob& job = activeBlockLightRegionRebuild;
+        const LightRegion& region = job.region;
+
+        if (job.stage == 0) {
+            // Clear previous light incrementally.
+            if (getBlockLightAt(job.x, job.y, job.z) > 0) {
+                setBlockLightAt(job.x, job.y, job.z, 0);
+                job.hasChanges = true;
+            }
+            ++job.z;
+            if (job.z > region.maxZ) {
+                job.z = region.minZ;
+                ++job.y;
+                if (job.y > region.maxY) {
+                    job.y = region.minY;
+                    ++job.x;
+                    if (job.x > region.maxX) {
+                        job.stage = 1;
+                        job.x = job.sourceMinX;
+                        job.y = job.sourceMinY;
+                        job.z = job.sourceMinZ;
+                    }
+                }
+            }
+            ++processed;
+            continue;
+        }
+
+        if (job.stage == 1) {
+            // Collect all emitters that can contribute light to this region.
+            int blockId = getBlockAt(job.x, job.y, job.z);
+            int radius = (blockId >= 0 && blockId < 256) ? blockLightEmission[blockId] : 0;
+            if (radius > 0) {
+                uint8_t sourceLight = static_cast<uint8_t>(std::min(radius, MAX_LIGHT));
+                if (isInsideLightRegion(region, job.x, job.y, job.z) &&
+                    sourceLight > getBlockLightAt(job.x, job.y, job.z)) {
+                    setBlockLightAt(job.x, job.y, job.z, sourceLight);
+                    job.hasChanges = true;
+                }
+                job.addQueue.push({
+                    job.x, job.y, job.z, job.x, job.y, job.z, radius, sourceLight
+                });
+            }
+
+            ++job.z;
+            if (job.z > job.sourceMaxZ) {
+                job.z = job.sourceMinZ;
+                ++job.y;
+                if (job.y > job.sourceMaxY) {
+                    job.y = job.sourceMinY;
+                    ++job.x;
+                    if (job.x > job.sourceMaxX) job.stage = 2;
+                }
+            }
+            ++processed;
+            continue;
+        }
+
+        if (job.stage == 2 && !job.addQueue.empty()) {
+            LightNode node = job.addQueue.front();
+            job.addQueue.pop();
+            if (node.light > 1) {
+                for (int i = 0; i < 6; ++i) {
+                    int nx = node.x + dirs[i][0];
+                    int ny = node.y + dirs[i][1];
+                    int nz = node.z + dirs[i][2];
+                    if (!isInsideLightRegion(region, nx, ny, nz)) continue;
+                    if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
+
+                    int blockId = getBlockAt(nx, ny, nz);
+                    int opacity = getLightOpacity(blockId);
+                    if (opacity > MAX_LIGHT) continue;
+                    int attenuation = std::max(1, opacity);
+                    if (node.light <= attenuation) continue;
+
+                    uint8_t propagated = static_cast<uint8_t>(node.light - attenuation);
+                    if (propagated > getBlockLightAt(nx, ny, nz)) {
+                        setBlockLightAt(nx, ny, nz, propagated);
+                        job.hasChanges = true;
+                        job.addQueue.push({
+                            nx, ny, nz, node.sourceX, node.sourceY,
+                            node.sourceZ, node.radius, propagated
+                        });
+                    }
+                }
+            }
+            ++processed;
+            continue;
+        }
+
+        if (job.stage == 2 && job.addQueue.empty()) {
+            if (job.hasChanges) {
+                LightRegion changedRegion = job.region;
+                changedRegion.minY = 0;
+                changedRegion.maxY = CHUNK_SIZE_Y - 1;
+                scheduleChunkMeshRebuildRegion(changedRegion);
+            }
+            activeBlockLightRegionRebuild = BlockLightRegionRebuildJob{};
+        }
+    }
+}
+
 void rebuildSkyLightRegion(const LightRegion& rawRegion) {
     LightRegion region = rawRegion;
     region.minY = std::max(0, region.minY);
@@ -4555,10 +4733,9 @@ void setBlockAt(int wx, int wy, int wz, int type) {
     // камня/земли/досок больше не запускает тяжёлый пересчёт освещения региона.
     if (blockLightRelevant && !lightEmitterChanged) {
         onBlockChangedGlobal(wx, wy, wz, false, true);
-    }
-    // Emitter edits rebuild their affected region after the queued light
-    // calculation finishes; rebuilding immediately would bake partial light.
-    if (!lightEmitterChanged) {
+    } else if (!lightEmitterChanged && !skyLightRelevant) {
+        // No light rebuild is pending; refresh the edited chunk and border
+        // neighbours through the coalescing interaction-mesh queue.
         rebuildChunkMeshesImmediatelyAround(cx, cz, lx, lz);
     }
 }
@@ -4603,6 +4780,7 @@ void updateChunksAroundCamera(const glm::vec3& cameraPos, bool loadFromFile) {
     integratePendingChunkData(integrateBudget);
     processPendingBlockLightRebuilds(fastChunkLoadingMode ? 2 : 1);
     processPendingBlockLightUpdates(fastChunkLoadingMode ? 1800 : 900);
+    processPendingBlockLightRegionRebuilds(fastChunkLoadingMode ? 12000 : 6000);
     processPendingSkyLightColumnUpdates(fastChunkLoadingMode ? 24 : 2);
     processPendingInteractionMeshRebuilds(1);
     processPendingLightMeshRebuilds(fastChunkLoadingMode ? 6 : 4);
@@ -4696,6 +4874,9 @@ void rebuildChunkMeshesImmediatelyAround(int cx, int cz, int lx, int lz) {
 
 void processPendingInteractionMeshRebuilds(int maxPerFrame) {
     if (pendingInteractionMeshRebuildChunks.empty()) return;
+    // Do not bake partially updated block-light data into a chunk mesh.
+    if (activeBlockLightUpdate.active || !pendingBlockLightChanges.empty() ||
+        activeBlockLightRegionRebuild.active || !pendingBlockLightRegionRebuilds.empty()) return;
 
     const double now = glfwGetTime();
     constexpr double MIN_SECONDS_BETWEEN_INTERACTION_MESH_BUILDS = 0.045;
@@ -4736,6 +4917,11 @@ void scheduleChunkMeshRebuildRegion(const LightRegion& rawRegion) {
 }
 
 void processPendingLightMeshRebuilds(int maxPerFrame) {
+    // Sky-light updates can enqueue meshes while a block-light region is still
+    // being recalculated. Wait so the rebuilt mesh contains the final lighting.
+    if (activeBlockLightUpdate.active || !pendingBlockLightChanges.empty() ||
+        activeBlockLightRegionRebuild.active || !pendingBlockLightRegionRebuilds.empty()) return;
+
     int processed = 0;
     while (processed < maxPerFrame && !pendingLightMeshRebuildChunks.empty()) {
         glm::ivec2 chunkPos = pendingLightMeshRebuildChunks.front();

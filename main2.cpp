@@ -3519,7 +3519,7 @@ void drawHUD(int screenW, int screenH, float currentTime)
 
         for (int i = 0; i < MAX_PLAYER_FOOD / 2; ++i) {
             const int iconX = foodX + i * (FOOD_SIZE + FOOD_SPACING);
-            const int iconFood = playerFood - i * 2;
+            const int iconFood = playerFood - (MAX_PLAYER_FOOD / 2 - 1 - i) * 2;
             int shakeX = 0;
             int shakeY = 0;
             if (foodIsLow) {

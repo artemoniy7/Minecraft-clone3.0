@@ -4545,7 +4545,11 @@ void setBlockAt(int wx, int wy, int wz, int type) {
     if (blockLightRelevant && !lightEmitterChanged) {
         onBlockChangedGlobal(wx, wy, wz, false, true);
     }
-    rebuildChunkMeshesImmediatelyAround(cx, cz, lx, lz);
+    // Emitter edits rebuild their affected region after the queued light
+    // calculation finishes; rebuilding immediately would bake partial light.
+    if (!lightEmitterChanged) {
+        rebuildChunkMeshesImmediatelyAround(cx, cz, lx, lz);
+    }
 }
 
 void integratePendingChunkData(int maxPerFrame) {

@@ -1089,7 +1089,7 @@ void updatePlayerHunger(float deltaTime, float horizontalDistance) {
     playerHungerExhaustion += std::max(0.0f, horizontalDistance) * 0.01f;
 
     // Regenerate one health point every four seconds while well-fed.
-    if (playerHunger >= 18 && playerHealth > 0 && playerHealth < MAX_PLAYER_HEALTH) {
+    if ((playerHunger >= 18 || playerSaturation > 0.0f) && playerHealth > 0 && playerHealth < MAX_PLAYER_HEALTH) {
         hungerRegenerationTimer += deltaTime;
         if (hungerRegenerationTimer >= 4.0f) {
             hungerRegenerationTimer = 0.0f;
@@ -1276,6 +1276,7 @@ void processInputInGame(GLFWwindow* window, float deltaTime) {
     // Прыжок/всплытие/ныряние
     const bool wantsJump = !inventoryOpen && glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
     const bool jumpPressedThisFrame = wantsJump && !jumpKeyWasPressed;
+    if (jumpPressedThisFrame) playerHungerExhaustion += 0.05f;
     jumpKeyWasPressed = wantsJump;
 
     if (wantsJump && isOnGround) {

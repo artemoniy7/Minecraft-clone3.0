@@ -4156,6 +4156,16 @@ void processPendingBlockLightUpdates(int maxNodesPerFrame) {
                 });
             } else {
                 activeBlockLightUpdate.removing = false;
+                if (change.newEmission > 0) {
+                    uint8_t sourceLight = static_cast<uint8_t>(std::min(change.newEmission, MAX_LIGHT));
+                    setBlockLightAt(change.x, change.y, change.z, sourceLight);
+                    activeBlockLightUpdate.hasChanges = true;
+                    activeBlockLightUpdate.addQueue.push({
+                        change.x, change.y, change.z,
+                        change.x, change.y, change.z,
+                        change.newEmission, sourceLight
+                    });
+                }
             }
         }
 

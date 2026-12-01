@@ -3766,8 +3766,12 @@ struct Chunk {
         if (baseY >= CHUNK_SIZE_Y) return normal.y > 0.5f ? ao : 0.0f;
 
         auto sample = [&](int ox, int oy, int oz) {
-            uint8_t sky = getSkyLightAt(baseX + ox, baseY + oy, baseZ + oz);
-            uint8_t block = getBlockLightAt(baseX + ox, baseY + oy, baseZ + oz);
+            const int sampleY = baseY + oy;
+            const uint8_t sky = sampleY >= CHUNK_SIZE_Y
+                ? static_cast<uint8_t>(MAX_LIGHT)
+                : (sampleY < 0 ? 0 : getSkyLightAt(baseX + ox, sampleY, baseZ + oz));
+            const uint8_t block = (sampleY < 0 || sampleY >= CHUNK_SIZE_Y)
+                ? 0 : getBlockLightAt(baseX + ox, sampleY, baseZ + oz);
             float boostedBlock = glm::min(static_cast<float>(MAX_LIGHT), block * 1.1f);
             return glm::max(static_cast<float>(sky), boostedBlock) / static_cast<float>(MAX_LIGHT);
         };

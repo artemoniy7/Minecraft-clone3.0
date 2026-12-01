@@ -968,6 +968,11 @@ struct BlockLightChange {
     int oldEmission, newEmission;
 };
 
+struct BlockLightRemovalNode {
+    int x, y, z;
+    uint8_t light;
+};
+
 struct BlockLightUpdateJob {
     bool active = false;
     bool removing = true;
@@ -975,7 +980,7 @@ struct BlockLightUpdateJob {
     int x = 0, y = 0, z = 0;
     int oldEmission = 0, newEmission = 0;
     LightRegion changedRegion{};
-    std::queue<LightNode> removalQueue;
+    std::queue<BlockLightRemovalNode> removalQueue;
     std::queue<LightNode> addQueue;
 };
 
@@ -1095,8 +1100,6 @@ void propagateBlockLightGlobal(std::queue<LightNode>& queue) {
         queue.pop();
 
         if (node.light <= 1) continue;
-        uint8_t propagatedLight = static_cast<uint8_t>(node.light - 1);
-
         for (int i = 0; i < 6; ++i) {
             int nx = node.x + dirs[i][0];
             int ny = node.y + dirs[i][1];
@@ -1146,8 +1149,6 @@ void propagateBlockLightInRegion(std::queue<LightNode>& queue, const LightRegion
         queue.pop();
 
         if (node.light <= 1) continue;
-        uint8_t propagatedLight = static_cast<uint8_t>(node.light - 1);
-
         for (int i = 0; i < 6; ++i) {
             int nx = node.x + dirs[i][0];
             int ny = node.y + dirs[i][1];
@@ -1157,10 +1158,12 @@ void propagateBlockLightInRegion(std::queue<LightNode>& queue, const LightRegion
             if (ny < 0 || ny >= CHUNK_SIZE_Y) continue;
 
             int blockId = getBlockAt(nx, ny, nz);
-            if (isOpaque(blockId)) continue;
-
+            int opacity = getLightOpacity(blockId);
+            if (opacity > MAX_LIGHT) continue;
+            const int attenuation = std::max(1, opacity);
+            if (node.light <= attenuation) continue;
             uint8_t current = getBlockLightAt(nx, ny, nz);
-            uint8_t newLight = propagatedLight;
+            uint8_t newLight = static_cast<uint8_t>(node.light - attenuation);
 
             if (newLight > current && newLight > 0) {
                 setBlockLightAt(nx, ny, nz, newLight);
@@ -4170,7 +4173,7 @@ void processPendingBlockLightUpdates(int maxNodesPerFrame) {
         }
 
         if (job.removing && !job.removalQueue.empty()) {
-            RemovalNode node = job.removalQueue.front();
+            BlockLightRemovalNode node = job.removalQueue.front();
             job.removalQueue.pop();
             ++processedNodes;
 

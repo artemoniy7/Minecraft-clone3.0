@@ -1082,6 +1082,50 @@ void handleMainMenuClick(GLFWwindow* window, int button) {
     }
 }
 
+void updatePlayerHunger(float deltaTime, float horizontalDistance) {
+    if (deltaTime <= 0.0f) return;
+
+    // Ordinary walking: 0.01 exhaustion per travelled block.
+    playerHungerExhaustion += std::max(0.0f, horizontalDistance) * 0.01f;
+
+    // Exhaustion is consumed in Minecraft-style units: saturation is spent first.
+    while (playerHungerExhaustion >= 4.0f) {
+        playerHungerExhaustion -= 4.0f;
+        if (playerSaturation > 0.0f) {
+            playerSaturation = std::max(0.0f, playerSaturation - 1.0f);
+        } else if (playerHunger > 0) {
+            --playerHunger;
+        }
+    }
+
+    // Regenerate one health point every four seconds while well-fed.
+    if (playerHunger >= 18 && playerHealth > 0 && playerHealth < MAX_PLAYER_HEALTH) {
+        hungerRegenerationTimer += deltaTime;
+        if (hungerRegenerationTimer >= 4.0f) {
+            hungerRegenerationTimer = 0.0f;
+            ++playerHealth;
+            playerHungerExhaustion += 6.0f;
+        }
+    } else {
+        hungerRegenerationTimer = 0.0f;
+    }
+
+    // At zero hunger, apply periodic starvation damage (normal-difficulty floor: 1 HP).
+    if (playerHunger <= 0 && playerHealth > 1) {
+        hungerStarvationTimer += deltaTime;
+        if (hungerStarvationTimer >= 4.0f) {
+            hungerStarvationTimer = 0.0f;
+            applyDamage(1);
+            playerHealth = std::max(1, playerHealth);
+        }
+    } else {
+        hungerStarvationTimer = 0.0f;
+    }
+
+    playerHunger = std::clamp(playerHunger, 0, MAX_PLAYER_HUNGER);
+    playerSaturation = glm::clamp(playerSaturation, 0.0f, 5.0f);
+}
+
 void updateGame(GLFWwindow* window, float deltaTime) {
     if (invulnerabilityTimer > 0.0f) {
         invulnerabilityTimer = std::max(0.0f, invulnerabilityTimer - deltaTime);
@@ -1105,7 +1149,12 @@ void updateGame(GLFWwindow* window, float deltaTime) {
     else if (currentState == GameState::IN_GAME) {
         updateChunksAroundCamera(cameraPos, isLoadingGame);
         buildChunkMeshesNearCamera(1);
+        const glm::vec3 hungerPositionBeforeInput = cameraPos;
         processInputInGame(window, deltaTime);
+        const float hungerTravelled = glm::length(glm::vec2(
+            cameraPos.x - hungerPositionBeforeInput.x,
+            cameraPos.z - hungerPositionBeforeInput.z));
+        updatePlayerHunger(deltaTime, hungerTravelled);
         updateMusic();
         updateMood(deltaTime);
     }

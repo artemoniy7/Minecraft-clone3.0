@@ -3660,6 +3660,40 @@ struct Chunk {
     uint8_t getLocalSkyLight(int x, int y, int z) const { return data ? data->skyLight[(x * CHUNK_SIZE_Y + y) * CHUNK_SIZE_Z + z] : 0; }
     uint8_t getLocalBlockLight(int x, int y, int z) const { return data ? data->blockLight[(x * CHUNK_SIZE_Y + y) * CHUNK_SIZE_Z + z] : 0; }
 
+    // Mesh generation touches the current chunk far more often than its neighbors.
+    // Read its arrays directly and keep the original global lookup as the boundary fallback.
+    int getBlockForMesh(int wx, int wy, int wz) const {
+        if (wy < 0 || wy >= CHUNK_SIZE_Y) return 0;
+        const int lx = wx - pos.x * CHUNK_SIZE_X;
+        const int lz = wz - pos.y * CHUNK_SIZE_Z;
+        if (data && lx >= 0 && lx < CHUNK_SIZE_X && lz >= 0 && lz < CHUNK_SIZE_Z) {
+            return data->blocks[(lx * CHUNK_SIZE_Y + wy) * CHUNK_SIZE_Z + lz];
+        }
+        return getBlockAtForMesh(wx, wy, wz);
+    }
+
+    uint8_t getSkyLightForMesh(int wx, int wy, int wz) const {
+        if (wy >= 0 && wy < CHUNK_SIZE_Y) {
+            const int lx = wx - pos.x * CHUNK_SIZE_X;
+            const int lz = wz - pos.y * CHUNK_SIZE_Z;
+            if (data && lx >= 0 && lx < CHUNK_SIZE_X && lz >= 0 && lz < CHUNK_SIZE_Z) {
+                return data->skyLight[(lx * CHUNK_SIZE_Y + wy) * CHUNK_SIZE_Z + lz];
+            }
+        }
+        return getSkyLightAt(wx, wy, wz);
+    }
+
+    uint8_t getBlockLightForMesh(int wx, int wy, int wz) const {
+        if (wy >= 0 && wy < CHUNK_SIZE_Y) {
+            const int lx = wx - pos.x * CHUNK_SIZE_X;
+            const int lz = wz - pos.y * CHUNK_SIZE_Z;
+            if (data && lx >= 0 && lx < CHUNK_SIZE_X && lz >= 0 && lz < CHUNK_SIZE_Z) {
+                return data->blockLight[(lx * CHUNK_SIZE_Y + wy) * CHUNK_SIZE_Z + lz];
+            }
+        }
+        return getBlockLightAt(wx, wy, wz);
+    }
+
     void setLocalSkyLight(int x, int y, int z, uint8_t val) {
         if (!data) return;
         data->skyLight[(x * CHUNK_SIZE_Y + y) * CHUNK_SIZE_Z + z] = val;
@@ -3682,7 +3716,7 @@ struct Chunk {
     }
 
     bool isAOSolid(int wx, int wy, int wz) const {
-        int blockId = getBlockAtForMesh(wx, wy, wz);
+        int blockId = getBlockForMesh(wx, wy, wz);
         if (blockId == BLOCK_UNKNOWN) return false;
         return isOpaque(blockId);
     }
@@ -3769,9 +3803,9 @@ struct Chunk {
             const int sampleY = baseY + oy;
             const uint8_t sky = sampleY >= CHUNK_SIZE_Y
                 ? static_cast<uint8_t>(MAX_LIGHT)
-                : (sampleY < 0 ? 0 : getSkyLightAt(baseX + ox, sampleY, baseZ + oz));
+                : (sampleY < 0 ? 0 : getSkyLightForMesh(baseX + ox, sampleY, baseZ + oz));
             const uint8_t block = (sampleY < 0 || sampleY >= CHUNK_SIZE_Y)
-                ? 0 : getBlockLightAt(baseX + ox, sampleY, baseZ + oz);
+                ? 0 : getBlockLightForMesh(baseX + ox, sampleY, baseZ + oz);
             float boostedBlock = glm::min(static_cast<float>(MAX_LIGHT), block * 1.1f);
             return glm::max(static_cast<float>(sky), boostedBlock) / static_cast<float>(MAX_LIGHT);
         };
@@ -3790,7 +3824,7 @@ struct Chunk {
         int wz = pos.y * CHUNK_SIZE_Z + lz;
         int depth = 0;
         for (int sy = ly; sy >= 0 && depth < 12; --sy) {
-            if (getBlockAtForMesh(wx, sy, wz) != 5) break;
+            if (getBlockForMesh(wx, sy, wz) != 5) break;
             ++depth;
         }
         return glm::clamp(static_cast<float>(depth) / 12.0f, 0.0f, 1.0f);
@@ -3819,7 +3853,7 @@ struct Chunk {
         }
 
         auto sample = [&](int ox, int oy, int oz) {
-            return static_cast<float>(getBlockLightAt(
+            return static_cast<float>(getBlockLightForMesh(
                 baseX + ox, baseY + oy, baseZ + oz
             )) / static_cast<float>(MAX_LIGHT);
         };
@@ -3987,12 +4021,12 @@ struct Chunk {
             };
 
             int neighbor;
-            neighbor=getBlockAtForMesh(ox-1,oy,oz); if(shouldRenderFace(neighbor)) addFace(leftFace,0,verts);
-            neighbor=getBlockAtForMesh(ox+1,oy,oz); if(shouldRenderFace(neighbor)) addFace(rightFace,1,verts);
-            neighbor=getBlockAtForMesh(ox,oy,oz+1); if(shouldRenderFace(neighbor)) addFace(frontFace,4,verts);
-            neighbor=getBlockAtForMesh(ox,oy,oz-1); if(shouldRenderFace(neighbor)) addFace(backFace,5,verts);
-            neighbor=getBlockAtForMesh(ox,oy+1,oz); if(shouldRenderFace(neighbor)) addFace(topFace,3,verts);
-            neighbor=getBlockAtForMesh(ox,oy-1,oz); if(shouldRenderFace(neighbor)) addFace(bottomFace,2,verts);
+            neighbor=getBlockForMesh(ox-1,oy,oz); if(shouldRenderFace(neighbor)) addFace(leftFace,0,verts);
+            neighbor=getBlockForMesh(ox+1,oy,oz); if(shouldRenderFace(neighbor)) addFace(rightFace,1,verts);
+            neighbor=getBlockForMesh(ox,oy,oz+1); if(shouldRenderFace(neighbor)) addFace(frontFace,4,verts);
+            neighbor=getBlockForMesh(ox,oy,oz-1); if(shouldRenderFace(neighbor)) addFace(backFace,5,verts);
+            neighbor=getBlockForMesh(ox,oy+1,oz); if(shouldRenderFace(neighbor)) addFace(topFace,3,verts);
+            neighbor=getBlockForMesh(ox,oy-1,oz); if(shouldRenderFace(neighbor)) addFace(bottomFace,2,verts);
         }
         for (auto& [type, verts] : verticesPerType) {
             if (verts.empty()) continue;

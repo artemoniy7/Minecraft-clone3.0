@@ -7793,6 +7793,9 @@ int main() {
     glDeleteTextures(1, &heartHalfTexture);
     glDeleteTextures(1, &hotbarSelTexture);
     glDeleteTextures(1, &heartContTexture);
+    if (foodEmptyTexture) glDeleteTextures(1, &foodEmptyTexture);
+    if (foodFullTexture) glDeleteTextures(1, &foodFullTexture);
+    if (foodHalfTexture) glDeleteTextures(1, &foodHalfTexture);
     glDeleteTextures(1, &inventoryTexture);
     glDeleteTextures(1, &inventoryScrollerTexture);
     glDeleteTextures(1, &inventoryScrollerDisabledTexture);

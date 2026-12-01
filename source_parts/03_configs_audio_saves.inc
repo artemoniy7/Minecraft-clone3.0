@@ -261,6 +261,11 @@ void resetPlayerStateForNewWorld() {
     jumpKeyWasPressed = false;
     heldJumpRepeatTimer = 0.0f;
     playerHealth = MAX_PLAYER_HEALTH;
+    playerHunger = MAX_PLAYER_HUNGER;
+    playerSaturation = 5.0f;
+    playerHungerExhaustion = 0.0f;
+    hungerRegenerationTimer = 0.0f;
+    hungerStarvationTimer = 0.0f;
     firstMouse = true;
 }
 
@@ -283,7 +288,9 @@ bool saveCurrentWorldMetadata() {
         {"z", cameraPos.z},
         {"yaw", yaw},
         {"pitch", pitch},
-        {"health", playerHealth}
+        {"health", playerHealth},
+        {"hunger", playerHunger},
+        {"saturation", playerSaturation}
     };
 
     std::ofstream out(getCurrentWorldMetaPath());
@@ -318,7 +325,12 @@ bool loadWorldMetadata(const std::string& folderName, bool applyPlayerState) {
             sin(glm::radians(pitch)),
             sin(glm::radians(yaw)) * cos(glm::radians(pitch))
         ));
-        playerHealth = player.value("health", MAX_PLAYER_HEALTH);
+        playerHealth = std::clamp(player.value("health", MAX_PLAYER_HEALTH), 0, MAX_PLAYER_HEALTH);
+        playerHunger = std::clamp(player.value("hunger", MAX_PLAYER_HUNGER), 0, MAX_PLAYER_HUNGER);
+        playerSaturation = glm::clamp(player.value("saturation", 5.0f), 0.0f, 5.0f);
+        playerHungerExhaustion = 0.0f;
+        hungerRegenerationTimer = 0.0f;
+        hungerStarvationTimer = 0.0f;
         playerVelocity = glm::vec3(0.0f);
         isOnGround = false;
         wasOnGround = false;

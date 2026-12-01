@@ -6017,8 +6017,11 @@ void updateHunger(float deltaTime) {
         starvationTimer += deltaTime;
         if (starvationTimer >= 4.0f) {
             starvationTimer -= 4.0f;
-            applyDamage(1);
-            playerHealth = std::max(1, playerHealth);
+            if (invulnerabilityTimer <= 0.0f) {
+                playerHealth = std::max(1, playerHealth - 1);
+                invulnerabilityTimer = INVULNERABILITY_DURATION;
+                soundManager.playPlayerSound("hurt", true);
+            }
         }
     } else {
         starvationTimer = 0.0f;
@@ -7893,6 +7896,9 @@ int main() {
     glDeleteTextures(1, &heartHalfTexture);
     glDeleteTextures(1, &hotbarSelTexture);
     glDeleteTextures(1, &heartContTexture);
+    glDeleteTextures(1, &foodFullTexture);
+    glDeleteTextures(1, &foodHalfTexture);
+    glDeleteTextures(1, &foodEmptyTexture);
     glDeleteTextures(1, &inventoryTexture);
     glDeleteTextures(1, &inventoryScrollerTexture);
     glDeleteTextures(1, &inventoryScrollerDisabledTexture);

@@ -2975,7 +2975,7 @@ InventoryLayout calculateInventoryLayout(int screenW, int screenH) {
 
     layout.slotWidth = static_cast<int>(std::lround(18.0f * layout.scale));
     layout.slotHeight = static_cast<int>(std::lround(18.0f * layout.scale));
-    layout.itemSpacing = std::max(1, static_cast<int>(std::lround(layout.scale)));
+    layout.itemSpacing = std::max(1, static_cast<int>(std::lround(layout.resolutionScale)));
 
     layout.listStartX = layout.x + static_cast<int>(std::lround(8.0f * layout.scale));
     layout.listStartY = layout.y + static_cast<int>(std::lround(17.0f * layout.scale));

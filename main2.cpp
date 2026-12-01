@@ -4152,9 +4152,7 @@ void processPendingBlockLightUpdates(int maxNodesPerFrame) {
                 setBlockLightAt(change.x, change.y, change.z, 0);
                 activeBlockLightUpdate.hasChanges = true;
                 activeBlockLightUpdate.removalQueue.push({
-                    change.x, change.y, change.z,
-                    change.x, change.y, change.z,
-                    change.oldEmission, startLight
+                    change.x, change.y, change.z, startLight
                 });
             } else {
                 activeBlockLightUpdate.removing = false;

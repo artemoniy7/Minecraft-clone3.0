@@ -100,6 +100,12 @@ const float EYE_HEIGHT = 1.62f;
 const float WALK_SPEED = 4.317f;
 int playerHealth = 20;
 const int MAX_PLAYER_HEALTH = 20;
+int playerFood = 20;
+const int MAX_PLAYER_FOOD = 20;
+float playerSaturation = 5.0f;
+float playerExhaustion = 0.0f;
+float naturalRegenerationTimer = 0.0f;
+float starvationTimer = 0.0f;
 float fallDistance = 0.0f;
 float lastGroundY = 0.0f;
 bool wasOnGround = false;
@@ -665,6 +671,10 @@ void resetPlayerStateForNewWorld() {
     jumpKeyWasPressed = false;
     heldJumpRepeatTimer = 0.0f;
     playerHealth = MAX_PLAYER_HEALTH;
+    playerFood = MAX_PLAYER_FOOD;
+    playerSaturation = 5.0f;
+    playerExhaustion = 0.0f;
+    naturalRegenerationTimer = starvationTimer = 0.0f;
     firstMouse = true;
 }
 
@@ -687,7 +697,9 @@ bool saveCurrentWorldMetadata() {
         {"z", cameraPos.z},
         {"yaw", yaw},
         {"pitch", pitch},
-        {"health", playerHealth}
+        {"health", playerHealth},
+        {"food", playerFood},
+        {"saturation", playerSaturation}
     };
 
     std::ofstream out(getCurrentWorldMetaPath());
@@ -723,6 +735,10 @@ bool loadWorldMetadata(const std::string& folderName, bool applyPlayerState) {
             sin(glm::radians(yaw)) * cos(glm::radians(pitch))
         ));
         playerHealth = player.value("health", MAX_PLAYER_HEALTH);
+        playerFood = std::clamp(player.value("food", MAX_PLAYER_FOOD), 0, MAX_PLAYER_FOOD);
+        playerSaturation = std::clamp(player.value("saturation", 5.0f), 0.0f, static_cast<float>(playerFood));
+        playerExhaustion = 0.0f;
+        naturalRegenerationTimer = starvationTimer = 0.0f;
         playerVelocity = glm::vec3(0.0f);
         isOnGround = false;
         wasOnGround = false;
@@ -1766,6 +1782,7 @@ unsigned int fontVAO = 0, fontVBO = 0, fontEBO = 0;
 unsigned int menuBackgroundTexture = 0, menuBackgroundLightTexture = 0, menuBackgroundDarkTexture = 0;
 unsigned int menuButtonTexture = 0, menuButtonHighlightTexture = 0, menuPhotoTexture = 0; unsigned int menuButtonDisabledTexture = 0;
 unsigned int hotbarTexture = 0, heartFullTexture = 0, heartHalfTexture = 0, hotbarSelTexture = 0, heartContTexture = 0;
+unsigned int foodFullTexture = 0, foodHalfTexture = 0, foodEmptyTexture = 0;
 unsigned int minecraftAsciiTexture = 0;
 unsigned int languageButtonTexture = 0;
 unsigned int inventoryTexture = 0;
@@ -2694,6 +2711,9 @@ void loadHUDTextures() {
     heartHalfTexture  = loadUITexture("textures/heart_half.png");
     hotbarSelTexture  = loadUITexture("textures/hotbar_sel.png");
     heartContTexture  = loadUITexture("textures/heart_cont.png");
+    foodEmptyTexture  = loadUITexture("textures/Food_empty.png");
+    foodFullTexture   = loadUITexture("textures/Food_full.png");
+    foodHalfTexture   = loadUITexture("textures/Food_half.png");
     inventoryTexture  = loadUITexture("textures/creative_inventory.png");
     inventoryScrollerTexture = loadUITexture("textures/scroller.png");
     inventoryScrollerDisabledTexture = loadUITexture("textures/disable_scroller.png");
@@ -3457,6 +3477,38 @@ void drawHUD(int screenW, int screenH, float currentTime)
                 screenW,
                 screenH
             );
+        }
+    }
+
+    // =========================================================
+    // DRAW FOOD BAR (right side of the hotbar, opposite the hearts)
+    // =========================================================
+    if (foodEmptyTexture) {
+        const int FOOD_SIZE = 25;
+        const int FOOD_SPACING = -3;
+        const int foodX = startX + totalWidth - (MAX_PLAYER_FOOD / 2) * (FOOD_SIZE + FOOD_SPACING) + FOOD_SPACING;
+        const int foodY = startY - FOOD_SIZE - 6;
+        const bool foodIsLow = playerFood <= 6;
+        const float shakePhase = currentTime * 18.0f;
+
+        for (int i = 0; i < MAX_PLAYER_FOOD / 2; ++i) {
+            const int iconX = foodX + i * (FOOD_SIZE + FOOD_SPACING);
+            const int iconFood = playerFood - i * 2;
+            int shakeX = 0;
+            int shakeY = 0;
+            if (foodIsLow) {
+                shakeX = static_cast<int>(std::round(std::sin(shakePhase + i * 1.7f) * 1.5f));
+                shakeY = static_cast<int>(std::round(std::cos(shakePhase * 1.15f + i * 1.3f) * 1.5f));
+            }
+
+            drawRectangle(iconX + shakeX, foodY + shakeY, FOOD_SIZE, FOOD_SIZE,
+                          foodEmptyTexture, screenW, screenH);
+            unsigned int foodTex = (iconFood >= 2) ? foodFullTexture :
+                                   (iconFood == 1 ? foodHalfTexture : 0);
+            if (foodTex) {
+                drawRectangle(iconX + shakeX, foodY + shakeY, FOOD_SIZE, FOOD_SIZE,
+                              foodTex, screenW, screenH);
+            }
         }
     }
 
@@ -5937,6 +5989,42 @@ void handleMainMenuClick(GLFWwindow* window, int button) {
     }
 }
 
+void updateHunger(float deltaTime) {
+    if (deltaTime <= 0.0f || !gameStarted || !movementEnabled) return;
+
+    while (playerExhaustion >= 4.0f) {
+        playerExhaustion -= 4.0f;
+        if (playerSaturation > 0.0f) {
+            playerSaturation = std::max(0.0f, playerSaturation - 1.0f);
+        } else {
+            playerFood = std::max(0, playerFood - 1);
+        }
+    }
+
+    if (playerFood >= 18 && playerHealth < MAX_PLAYER_HEALTH) {
+        naturalRegenerationTimer += deltaTime;
+        starvationTimer = 0.0f;
+        if (naturalRegenerationTimer >= 4.0f) {
+            naturalRegenerationTimer -= 4.0f;
+            playerHealth = std::min(MAX_PLAYER_HEALTH, playerHealth + 1);
+            playerExhaustion += 6.0f;
+        }
+    } else {
+        naturalRegenerationTimer = 0.0f;
+    }
+
+    if (playerFood == 0 && playerHealth > 1) {
+        starvationTimer += deltaTime;
+        if (starvationTimer >= 4.0f) {
+            starvationTimer -= 4.0f;
+            applyDamage(1);
+            playerHealth = std::max(1, playerHealth);
+        }
+    } else {
+        starvationTimer = 0.0f;
+    }
+}
+
 void updateGame(GLFWwindow* window, float deltaTime) {
     if (invulnerabilityTimer > 0.0f) {
         invulnerabilityTimer = std::max(0.0f, invulnerabilityTimer - deltaTime);
@@ -5961,6 +6049,7 @@ void updateGame(GLFWwindow* window, float deltaTime) {
         updateChunksAroundCamera(cameraPos, isLoadingGame);
         buildChunkMeshesNearCamera(1);
         processInputInGame(window, deltaTime);
+        updateHunger(deltaTime);
         updateMusic();
         updateMood(deltaTime);
     }
@@ -5970,6 +6059,7 @@ void updateGame(GLFWwindow* window, float deltaTime) {
         updateChunksAroundCamera(cameraPos, isLoadingGame);
         buildChunkMeshesNearCamera(1);
         processInputInGame(window, deltaTime);
+        updateHunger(deltaTime);
         updateMusic();
         updateMood(deltaTime);
     }
@@ -6067,8 +6157,12 @@ void processInputInGame(GLFWwindow* window, float deltaTime) {
     bool moving = glm::length(moveDir) > 0.1f;
     if (moving) moveDir = glm::normalize(moveDir);
     
+    // Sprint uses Left Ctrl and is unavailable when food is critically low.
+    const bool isSprinting = !inventoryOpen && moving &&
+        glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS && playerFood > 6;
+
     // Базовая скорость ходьбы
-    float walkSpeed = WALK_SPEED;
+    float walkSpeed = WALK_SPEED * (isSprinting ? 1.3f : 1.0f);
     
     // В воде скорость снижена
     if (inWater) {
@@ -6176,6 +6270,7 @@ void processInputInGame(GLFWwindow* window, float deltaTime) {
             playerVelocity.y = JUMP_POWER;
             isOnGround = false;
             heldJumpRepeatTimer = HELD_JUMP_REPEAT_DELAY;
+            playerExhaustion += 0.05f;
             soundManager.playPlayerSound("step", gameStarted);
         }
         
@@ -6206,6 +6301,11 @@ void processInputInGame(GLFWwindow* window, float deltaTime) {
 
     feetPos += actualDelta;
     cameraPos = feetPos + glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+
+    const float horizontalDistance = glm::length(glm::vec2(actualDelta.x, actualDelta.z));
+    if (horizontalDistance > 0.0f && isOnGround) {
+        playerExhaustion += horizontalDistance * (isSprinting ? 0.1f : 0.01f);
+    }
     
     // Защита от падения сквозь мир
     if (feetPos.y < -10.0f) {

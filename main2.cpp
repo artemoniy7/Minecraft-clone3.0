@@ -6569,6 +6569,42 @@ void renderPlayerModel(const glm::vec3& feetPos, const glm::vec3& lookDir, float
     drawBox(glm::vec3(feetPos.x + 0.125f, y + 0.0f, feetPos.z), glm::vec3(0.25f, 0.75f, 0.25f), playerTexLegR, limbUv);
 }
 
+struct ChunkFrustum {
+    glm::vec4 planes[6];
+
+    explicit ChunkFrustum(const glm::mat4& viewProjection) {
+        const glm::vec4 row0(viewProjection[0][0], viewProjection[1][0], viewProjection[2][0], viewProjection[3][0]);
+        const glm::vec4 row1(viewProjection[0][1], viewProjection[1][1], viewProjection[2][1], viewProjection[3][1]);
+        const glm::vec4 row2(viewProjection[0][2], viewProjection[1][2], viewProjection[2][2], viewProjection[3][2]);
+        const glm::vec4 row3(viewProjection[0][3], viewProjection[1][3], viewProjection[2][3], viewProjection[3][3]);
+        planes[0] = row3 + row0;
+        planes[1] = row3 - row0;
+        planes[2] = row3 + row1;
+        planes[3] = row3 - row1;
+        planes[4] = row3 + row2;
+        planes[5] = row3 - row2;
+    }
+
+    bool intersectsChunk(const glm::ivec2& chunkPos) const {
+        const glm::vec3 minCorner(
+            static_cast<float>(chunkPos.x * CHUNK_SIZE_X), 0.0f,
+            static_cast<float>(chunkPos.y * CHUNK_SIZE_Z));
+        const glm::vec3 maxCorner(
+            minCorner.x + CHUNK_SIZE_X, static_cast<float>(CHUNK_SIZE_Y),
+            minCorner.z + CHUNK_SIZE_Z);
+
+        for (const glm::vec4& plane : planes) {
+            const glm::vec3 positive(
+                plane.x >= 0.0f ? maxCorner.x : minCorner.x,
+                plane.y >= 0.0f ? maxCorner.y : minCorner.y,
+                plane.z >= 0.0f ? maxCorner.z : minCorner.z);
+            if (glm::dot(plane, glm::vec4(positive, 1.0f)) < 0.0f)
+                return false;
+        }
+        return true;
+    }
+};
+
 void renderGame(int screenW, int screenH, float currentTime) {
     glm::vec3 sunDir, skyColor;
     float sunIntensity, ambientBase;
@@ -6625,55 +6661,74 @@ void renderGame(int screenW, int screenH, float currentTime) {
     renderCloudLayer(currentTime);
     renderRainLayer(currentTime);
 
-    // Рендер всех чанков
-    for (auto& p : loadedChunks)
-        p.second.render();
+    // Frustum culling: skip chunks that cannot contribute pixels to this frame.
+    // Full-height bounds keep tall structures visible whenever any part can be seen.
+    const ChunkFrustum chunkFrustum(proj * view);
+    static std::vector<Chunk*> visibleChunks;
+    static std::vector<Chunk*> visibleAlphaChunks;
+    static std::vector<Chunk*> visibleWaterChunks;
+    visibleChunks.clear();
+    visibleAlphaChunks.clear();
+    visibleWaterChunks.clear();
+    visibleChunks.reserve(loadedChunks.size());
+    visibleAlphaChunks.reserve(loadedChunks.size());
+    visibleWaterChunks.reserve(loadedChunks.size());
+
+    for (auto& entry : loadedChunks) {
+        Chunk& chunk = entry.second;
+        if (!chunk.meshReady || !chunkFrustum.intersectsChunk(chunk.pos)) continue;
+        visibleChunks.push_back(&chunk);
+        if (chunk.hasCutoutAlpha || chunk.hasBlendedAlpha)
+            visibleAlphaChunks.push_back(&chunk);
+        if (chunk.vao[5])
+            visibleWaterChunks.push_back(&chunk);
+    }
+
+    // Opaque terrain
+    for (Chunk* chunk : visibleChunks)
+        chunk->render();
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(-1.0f, -1.0f);
-    for (auto& p : loadedChunks)
-        p.second.renderGrassOverlay();
+    for (Chunk* chunk : visibleChunks)
+        chunk->renderGrassOverlay();
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 
-    // Листва и другие code-alpha блоки — cutout: рисуем с записью в depth-buffer.
-    // Так вода/дальние блоки не просвечивают и не накладываются поверх ближней листвы.
-    updateAlphaChunksCache();
-    for (Chunk* ch : alphaChunksCache)
-        ch->renderAlphaBlocks(true);
+    // Cutout alpha blocks write depth; blended alpha blocks are drawn back-to-front.
+    for (Chunk* chunk : visibleAlphaChunks)
+        chunk->renderAlphaBlocks(true);
 
-    if (glm::distance(safeRenderCameraPos, lastCameraPosForAlphaSort) > 0.75f) {
-        std::sort(alphaChunksCache.begin(), alphaChunksCache.end(), [&](Chunk* a, Chunk* b) {
-            glm::vec3 ca(a->pos.x * CHUNK_SIZE_X + CHUNK_SIZE_X / 2, 30, a->pos.y * CHUNK_SIZE_Z + CHUNK_SIZE_Z / 2);
-            glm::vec3 cb(b->pos.x * CHUNK_SIZE_X + CHUNK_SIZE_X / 2, 30, b->pos.y * CHUNK_SIZE_Z + CHUNK_SIZE_Z / 2);
-            return glm::distance(safeRenderCameraPos, ca) > glm::distance(safeRenderCameraPos, cb);
+    auto chunkDistanceSquared = [&](const Chunk* chunk) {
+        const float dx = chunk->pos.x * CHUNK_SIZE_X + CHUNK_SIZE_X * 0.5f - safeRenderCameraPos.x;
+        const float dy = 30.0f - safeRenderCameraPos.y;
+        const float dz = chunk->pos.y * CHUNK_SIZE_Z + CHUNK_SIZE_Z * 0.5f - safeRenderCameraPos.z;
+        return dx * dx + dy * dy + dz * dz;
+    };
+
+    std::sort(visibleAlphaChunks.begin(), visibleAlphaChunks.end(),
+        [&](const Chunk* a, const Chunk* b) {
+            return chunkDistanceSquared(a) > chunkDistanceSquared(b);
         });
-        lastCameraPosForAlphaSort = safeRenderCameraPos;
-    }
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
-    for (Chunk* ch : alphaChunksCache)
-        ch->renderAlphaBlocks(false);
+    for (Chunk* chunk : visibleAlphaChunks)
+        chunk->renderAlphaBlocks(false);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 
-    // Рендер воды (с сортировкой)
-    updateWaterChunksCache();
-    if (glm::distance(safeRenderCameraPos, lastCameraPosForWaterSort) > 0.5f) {
-        std::sort(waterChunksCache.begin(), waterChunksCache.end(), [&](Chunk* a, Chunk* b) {
-            glm::vec3 ca(a->pos.x * CHUNK_SIZE_X + CHUNK_SIZE_X / 2, 30, a->pos.y * CHUNK_SIZE_Z + CHUNK_SIZE_Z / 2);
-            glm::vec3 cb(b->pos.x * CHUNK_SIZE_X + CHUNK_SIZE_X / 2, 30, b->pos.y * CHUNK_SIZE_Z + CHUNK_SIZE_Z / 2);
-            return glm::distance(safeRenderCameraPos, ca) > glm::distance(safeRenderCameraPos, cb);
+    // Water is also limited to visible chunks and sorted back-to-front.
+    std::sort(visibleWaterChunks.begin(), visibleWaterChunks.end(),
+        [&](const Chunk* a, const Chunk* b) {
+            return chunkDistanceSquared(a) > chunkDistanceSquared(b);
         });
-        lastCameraPosForWaterSort = safeRenderCameraPos;
-    }
-    for (Chunk* ch : waterChunksCache)
-        ch->renderWater();
+    for (Chunk* chunk : visibleWaterChunks)
+        chunk->renderWater();
 
     // Дождь рисуем после геометрии мира, чтобы капли корректно были видны перед камерой.
     renderRainLayer(currentTime);

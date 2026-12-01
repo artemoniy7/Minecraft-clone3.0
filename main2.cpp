@@ -3049,8 +3049,6 @@ void renderInventory(int screenW, int screenH) {
                   inventoryTexture, screenW, screenH);
     
     // Вычисляем размеры слотов
-    const float scaleX = layout.scale;
-    const float scaleY = layout.scale;
     const int slotW = layout.slotWidth;
     const int slotH = layout.slotHeight;
     

@@ -1,3 +1,12 @@
+
+
+// ======================================================================
+// source_parts/01_core_globals.hpp
+// ======================================================================
+
+// Базовые include, глобальные параметры, структуры UI и прототипы.
+// Этот файл подключается из main2.cpp и рассчитан на сборку в одном translation unit.
+
 #include "include/glad/glad.h"
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
@@ -100,6 +109,15 @@ const float EYE_HEIGHT = 1.62f;
 const float WALK_SPEED = 4.317f;
 int playerHealth = 20;
 const int MAX_PLAYER_HEALTH = 20;
+int playerHunger = 20;
+const int MAX_PLAYER_HUNGER = 20;
+float playerSaturation = 5.0f;
+float playerHungerExhaustion = 0.0f;
+float hungerRegenerationTimer = 0.0f;
+float hungerStarvationTimer = 0.0f;
+unsigned int foodEmptyTexture = 0;
+unsigned int foodFullTexture = 0;
+unsigned int foodHalfTexture = 0;
 float fallDistance = 0.0f;
 float lastGroundY = 0.0f;
 bool wasOnGround = false;
@@ -243,7 +261,15 @@ void renderUnderwaterOverlay(int screenW, int screenH, float currentTime);
 
 // ----------------------------------------------------------------------
 // Реализация коллизий (без изменений)
-// ----------------------------------------------------------------------
+
+
+// ======================================================================
+// source_parts/02_physics_collision.inc
+// ======================================================================
+
+// Физика игрока, проверки земли и разрешение коллизий.
+// Этот файл подключается из main2.cpp и рассчитан на сборку в одном translation unit.
+
 bool isSolidBlock(int blockId) {
     return blockId != 0 && blockId != 5;
 }
@@ -402,9 +428,14 @@ void placePlayerOnGround() {
     lastGroundY = feetPos.y; // ДОБАВЬТЕ ЭТУ СТРОКУ
 }
 
-// ----------------------------------------------------------------------
-// Типы блоков
-// ----------------------------------------------------------------------
+
+// ======================================================================
+// source_parts/03_configs_audio_saves.inc
+// ======================================================================
+
+// Типы блоков/предметов, звук, сохранения мира и инициализация шума.
+// Этот файл подключается из main2.cpp и рассчитан на сборку в одном translation unit.
+
 struct BlockType {
     int id;
     std::string name;
@@ -665,6 +696,11 @@ void resetPlayerStateForNewWorld() {
     jumpKeyWasPressed = false;
     heldJumpRepeatTimer = 0.0f;
     playerHealth = MAX_PLAYER_HEALTH;
+    playerHunger = MAX_PLAYER_HUNGER;
+    playerSaturation = 5.0f;
+    playerHungerExhaustion = 0.0f;
+    hungerRegenerationTimer = 0.0f;
+    hungerStarvationTimer = 0.0f;
     firstMouse = true;
 }
 
@@ -687,7 +723,9 @@ bool saveCurrentWorldMetadata() {
         {"z", cameraPos.z},
         {"yaw", yaw},
         {"pitch", pitch},
-        {"health", playerHealth}
+        {"health", playerHealth},
+        {"hunger", playerHunger},
+        {"saturation", playerSaturation}
     };
 
     std::ofstream out(getCurrentWorldMetaPath());
@@ -722,7 +760,12 @@ bool loadWorldMetadata(const std::string& folderName, bool applyPlayerState) {
             sin(glm::radians(pitch)),
             sin(glm::radians(yaw)) * cos(glm::radians(pitch))
         ));
-        playerHealth = player.value("health", MAX_PLAYER_HEALTH);
+        playerHealth = std::clamp(player.value("health", MAX_PLAYER_HEALTH), 0, MAX_PLAYER_HEALTH);
+        playerHunger = std::clamp(player.value("hunger", MAX_PLAYER_HUNGER), 0, MAX_PLAYER_HUNGER);
+        playerSaturation = glm::clamp(player.value("saturation", 5.0f), 0.0f, 5.0f);
+        playerHungerExhaustion = 0.0f;
+        hungerRegenerationTimer = 0.0f;
+        hungerStarvationTimer = 0.0f;
         playerVelocity = glm::vec3(0.0f);
         isOnGround = false;
         wasOnGround = false;
@@ -899,10 +942,13 @@ void initWorldNoise() {
     transitionNoise.SetSeed(seed + 8);
 }
 
-// ----------------------------------------------------------------------
-// НОВАЯ СИСТЕМА ОСВЕЩЕНИЯ (BFS) - ИСПРАВЛЕННАЯ (ДОБАВЛЕНО ОБНОВЛЕНИЕ НЕБЕСНОГО СВЕТА)
-// ----------------------------------------------------------------------
-const int MAX_LIGHT = 15;
+
+// ======================================================================
+// source_parts/04_lighting_worldgen_workers.inc
+// ======================================================================
+
+// Свет, генерация чанков, фоновые workers и меню языка ранней загрузки.
+// Этот файл подключается из main2.cpp и рассчитан на сборку в одном translation unit.
 
 inline bool isAlphaBlock(int blockId) {
     return blockId >= 0 && blockId < 256 && blockHasAlpha[blockId];
@@ -1758,33 +1804,15 @@ void renderLanguageMenu(int screenW, int screenH) {
 
 
 // ----------------------------------------------------------------------
-// UI (меню и HUD) – без изменений
-// ----------------------------------------------------------------------
-unsigned int uiShaderProgram;
-unsigned int uiVAO, uiVBO, uiEBO;
-unsigned int fontVAO = 0, fontVBO = 0, fontEBO = 0;
-unsigned int menuBackgroundTexture = 0, menuBackgroundLightTexture = 0, menuBackgroundDarkTexture = 0;
-unsigned int menuButtonTexture = 0, menuButtonHighlightTexture = 0, menuPhotoTexture = 0; unsigned int menuButtonDisabledTexture = 0;
-unsigned int hotbarTexture = 0, heartFullTexture = 0, heartHalfTexture = 0, hotbarSelTexture = 0, heartContTexture = 0;
-unsigned int minecraftAsciiTexture = 0;
-unsigned int languageButtonTexture = 0;
-unsigned int inventoryTexture = 0;
-unsigned int inventoryScrollerTexture = 0;
-unsigned int inventoryScrollerDisabledTexture = 0;
-std::unordered_map<int, unsigned int> minecraftFontPages;
-std::unordered_map<int, std::array<uint8_t, 256>> minecraftFontPageWidths;
 
-unsigned int dimShaderProgram;
-unsigned int dimVAO;
 
-int currentHotbarSlot = 0;
-int inventoryScrollRow = 0;
-constexpr int MAIN_MENU_BUTTON_COUNT = 6;
-constexpr int WORLD_SELECT_BUTTON_COUNT = 6;
-constexpr int DELETE_CONFIRM_BUTTON_COUNT = 2;
-constexpr int LANGUAGE_BUTTON_COUNT = 1;
-constexpr int OPTIONS_ROW1_BUTTON_COUNT = 4;
-constexpr int OPTIONS_ROW2_BUTTON_COUNT = 5;
+// ======================================================================
+// source_parts/05_ui_inventory_menus.inc
+// ======================================================================
+
+// UI, меню, тексты, слайдеры, инвентарь и HUD.
+// Этот файл подключается из main2.cpp и рассчитан на сборку в одном translation unit.
+
 struct Button {
     float relX = 0.0f, relY = 0.0f, relW = 0.0f, relH = 0.0f;
     float absX = 0.0f, absY = 0.0f, absW = 0.0f, absH = 0.0f;
@@ -2694,6 +2722,9 @@ void loadHUDTextures() {
     heartHalfTexture  = loadUITexture("textures/heart_half.png");
     hotbarSelTexture  = loadUITexture("textures/hotbar_sel.png");
     heartContTexture  = loadUITexture("textures/heart_cont.png");
+    foodEmptyTexture = loadUITexture("textures/Food_empty.png");
+    foodFullTexture = loadUITexture("textures/Food_full.png");
+    foodHalfTexture = loadUITexture("textures/Food_half.png");
     inventoryTexture  = loadUITexture("textures/creative_inventory.png");
     inventoryScrollerTexture = loadUITexture("textures/scroller.png");
     inventoryScrollerDisabledTexture = loadUITexture("textures/disable_scroller.png");
@@ -3461,6 +3492,41 @@ void drawHUD(int screenW, int screenH, float currentTime)
     }
 
     // =========================================================
+    // DRAW HUNGER (right side of the hotbar, opposite the hearts)
+    // =========================================================
+    if (foodEmptyTexture != 0) {
+        const int FOOD_SIZE = HEART_SIZE;
+        const int FOOD_SPACING = HEART_SPACING;
+        const int foodTotal = MAX_PLAYER_HUNGER / 2;
+        const int foodWidth = foodTotal * FOOD_SIZE + (foodTotal - 1) * FOOD_SPACING;
+        const int foodX = startX + totalWidth - foodWidth;
+        const int foodY = heartsY;
+
+        // Low food levels make the hunger icons wobble, like Minecraft's HUD.
+        const bool foodIsLow = playerHunger <= 6;
+        for (int i = 0; i < foodTotal; ++i) {
+            float shakeY = 0.0f;
+            if (foodIsLow) {
+                const float intensity = (playerHunger <= 2) ? 3.0f : 1.8f;
+                shakeY = std::sin(currentTime * 19.0f + i * 2.35f) * intensity;
+            }
+            const int x = foodX + i * (FOOD_SIZE + FOOD_SPACING);
+            const float y = static_cast<float>(foodY) + shakeY;
+
+            drawRectangle(x, y, FOOD_SIZE, FOOD_SIZE, foodEmptyTexture, screenW, screenH);
+
+            const int foodInIcon = playerHunger - i * 2;
+            unsigned int foodTexture = 0;
+            if (foodInIcon >= 2) foodTexture = foodFullTexture;
+            else if (foodInIcon == 1) foodTexture = foodHalfTexture;
+
+            if (foodTexture != 0) {
+                drawRectangle(x, y, FOOD_SIZE, FOOD_SIZE, foodTexture, screenW, screenH);
+            }
+        }
+    }
+
+    // =========================================================
     // RESTORE OPENGL STATE
     // =========================================================
 
@@ -3482,23 +3548,13 @@ void drawHUD(int screenW, int screenH, float currentTime)
     glDepthMask(prevDepthMask);
 }
 
-// ----------------------------------------------------------------------
-// Система настроения
-// ----------------------------------------------------------------------
-float currentMood = 0.0f;        // Текущее настроение (0-100%)
-float lastMoodCheckTime = 0.0f;  // Время последней проверки
-std::vector<sf::SoundBuffer> ambientSoundBuffers;  // Хранилище буферов звуков
-sf::Sound* ambientSound = nullptr;  // Звук для воспроизведения (используем обычный указатель)
-bool ambientSoundPlaying = false;
 
-// ----------------------------------------------------------------------
-// Музыка (без изменений)
-// ----------------------------------------------------------------------
-std::vector<std::string> musicFiles;
-sf::Music currentMusic;
-int currentTrackIndex = -1;
-bool musicPlaying = false, musicTransitioning = false;
-float trackStartTime = 0.0f;
+// ======================================================================
+// source_parts/06_chunks_blocks_resources.inc
+// ======================================================================
+
+// Музыка, структура чанка, доступ к блокам, загрузка ресурсов и raycast.
+// Этот файл подключается из main2.cpp и рассчитан на сборку в одном translation unit.
 
 void playRandomMusic() {
     if (musicFiles.empty() || musicTransitioning) return;
@@ -4854,8 +4910,15 @@ void scanAmbientSounds() {
 }
 
 // ----------------------------------------------------------------------
-// Состояния игры
-// ----------------------------------------------------------------------
+
+
+// ======================================================================
+// source_parts/07_gameplay_rendering.inc
+// ======================================================================
+
+// Состояния игры, основной gameplay, рендер игрока, неба, облаков, дождя и меню паузы.
+// Этот файл подключается из main2.cpp и рассчитан на сборку в одном translation unit.
+
 enum class GameState {
     MAIN_MENU,
     WORLD_SELECT_MENU,
@@ -5937,6 +6000,50 @@ void handleMainMenuClick(GLFWwindow* window, int button) {
     }
 }
 
+void updatePlayerHunger(float deltaTime, float horizontalDistance) {
+    if (deltaTime <= 0.0f) return;
+
+    // Ordinary walking: 0.01 exhaustion per travelled block.
+    playerHungerExhaustion += std::max(0.0f, horizontalDistance) * 0.01f;
+
+    // Regenerate one health point every four seconds while well-fed.
+    if ((playerHunger >= 18 || playerSaturation > 0.0f) && playerHealth > 0 && playerHealth < MAX_PLAYER_HEALTH) {
+        hungerRegenerationTimer += deltaTime;
+        if (hungerRegenerationTimer >= 4.0f) {
+            hungerRegenerationTimer = 0.0f;
+            ++playerHealth;
+            playerHungerExhaustion += 6.0f;
+        }
+    } else {
+        hungerRegenerationTimer = 0.0f;
+    }
+
+    // Apply accumulated exhaustion after movement and regeneration.
+    while (playerHungerExhaustion >= 4.0f) {
+        playerHungerExhaustion -= 4.0f;
+        if (playerSaturation > 0.0f) {
+            playerSaturation = std::max(0.0f, playerSaturation - 1.0f);
+        } else if (playerHunger > 0) {
+            --playerHunger;
+        }
+    }
+
+    // At zero hunger, apply periodic starvation damage (normal-difficulty floor: 1 HP).
+    if (playerHunger <= 0 && playerHealth > 1) {
+        hungerStarvationTimer += deltaTime;
+        if (hungerStarvationTimer >= 4.0f) {
+            hungerStarvationTimer = 0.0f;
+            applyDamage(1);
+            playerHealth = std::max(1, playerHealth);
+        }
+    } else {
+        hungerStarvationTimer = 0.0f;
+    }
+
+    playerHunger = std::clamp(playerHunger, 0, MAX_PLAYER_HUNGER);
+    playerSaturation = glm::clamp(playerSaturation, 0.0f, 5.0f);
+}
+
 void updateGame(GLFWwindow* window, float deltaTime) {
     if (invulnerabilityTimer > 0.0f) {
         invulnerabilityTimer = std::max(0.0f, invulnerabilityTimer - deltaTime);
@@ -5960,7 +6067,12 @@ void updateGame(GLFWwindow* window, float deltaTime) {
     else if (currentState == GameState::IN_GAME) {
         updateChunksAroundCamera(cameraPos, isLoadingGame);
         buildChunkMeshesNearCamera(1);
+        const glm::vec3 hungerPositionBeforeInput = cameraPos;
         processInputInGame(window, deltaTime);
+        const float hungerTravelled = glm::length(glm::vec2(
+            cameraPos.x - hungerPositionBeforeInput.x,
+            cameraPos.z - hungerPositionBeforeInput.z));
+        updatePlayerHunger(deltaTime, hungerTravelled);
         updateMusic();
         updateMood(deltaTime);
     }
@@ -6082,6 +6194,7 @@ void processInputInGame(GLFWwindow* window, float deltaTime) {
     // Прыжок/всплытие/ныряние
     const bool wantsJump = !inventoryOpen && glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
     const bool jumpPressedThisFrame = wantsJump && !jumpKeyWasPressed;
+    if (jumpPressedThisFrame) playerHungerExhaustion += 0.05f;
     jumpKeyWasPressed = wantsJump;
 
     if (wantsJump && isOnGround) {
@@ -7372,9 +7485,14 @@ void handlePauseMenuClick(GLFWwindow* window, int button) {
     }
 }
 
-// ----------------------------------------------------------------------
-// Коллбэки GLFW
-// ----------------------------------------------------------------------
+
+// ======================================================================
+// source_parts/08_input_shaders_main.inc
+// ======================================================================
+
+// Callbacks ввода, shader sources, utility shader checks, ретикл и main().
+// Этот файл подключается из main2.cpp и рассчитан на сборку в одном translation unit.
+
 void mouse_button_callback(GLFWwindow* window, int button, int action, int mods) {
     if (currentState == GameState::MAIN_MENU) {
         if (action != GLFW_PRESS) return;
@@ -7793,9 +7911,6 @@ int main() {
     glDeleteTextures(1, &heartHalfTexture);
     glDeleteTextures(1, &hotbarSelTexture);
     glDeleteTextures(1, &heartContTexture);
-    if (foodEmptyTexture) glDeleteTextures(1, &foodEmptyTexture);
-    if (foodFullTexture) glDeleteTextures(1, &foodFullTexture);
-    if (foodHalfTexture) glDeleteTextures(1, &foodHalfTexture);
     glDeleteTextures(1, &inventoryTexture);
     glDeleteTextures(1, &inventoryScrollerTexture);
     glDeleteTextures(1, &inventoryScrollerDisabledTexture);

@@ -3785,6 +3785,17 @@ struct Chunk {
         return light * ao;
     }
 
+    float getWaterDepthFactor(int lx, int ly, int lz) const {
+        int wx = pos.x * CHUNK_SIZE_X + lx;
+        int wz = pos.y * CHUNK_SIZE_Z + lz;
+        int depth = 0;
+        for (int sy = ly; sy >= 0 && depth < 12; --sy) {
+            if (getBlockAtForMesh(wx, sy, wz) != 5) break;
+            ++depth;
+        }
+        return glm::clamp(static_cast<float>(depth) / 12.0f, 0.0f, 1.0f);
+    }
+
     float getVertexBlockLight(int lx, int ly, int lz, const glm::vec3& normal, const glm::vec3& vertexOffset, const std::array<glm::ivec3,4>& neighborOffsets) {
         (void)neighborOffsets;
         int wx = pos.x * CHUNK_SIZE_X + lx;

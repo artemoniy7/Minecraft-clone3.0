@@ -6140,18 +6140,21 @@ void processInputInGame(GLFWwindow* window, float deltaTime) {
     const float MAX_WATER_SPEED_UP = 1.5f;   // Макс. скорость всплытия
     const float MAX_WATER_SPEED_DOWN = -1.5f; // Макс. скорость погружения
     
-    // Горизонтальное движение
+    // Горизонтальное движение не зависит от вертикального угла камеры.
+    // Иначе при взгляде вверх/вниз компонент Y камеры уменьшает скорость по XZ.
+    const glm::vec3 horizontalForward = glm::normalize(glm::vec3(cameraFront.x, 0.0f, cameraFront.z));
+    const glm::vec3 horizontalRight = glm::normalize(glm::cross(horizontalForward, cameraUp));
     glm::vec3 moveDir(0.0f);
     if (!inventoryOpen) {
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) moveDir += cameraFront;
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) moveDir -= cameraFront;
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) moveDir -= glm::normalize(glm::cross(cameraFront, cameraUp));
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) moveDir += glm::normalize(glm::cross(cameraFront, cameraUp));
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) moveDir += horizontalForward;
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) moveDir -= horizontalForward;
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) moveDir -= horizontalRight;
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) moveDir += horizontalRight;
     }
-    
+
     bool moving = glm::length(moveDir) > 0.1f;
     if (moving) moveDir = glm::normalize(moveDir);
-    
+
     // Sprint uses Left Ctrl and is unavailable when food is critically low.
     const bool isSprinting = !inventoryOpen && moving &&
         glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS && playerFood > 6;

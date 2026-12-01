@@ -4733,9 +4733,9 @@ void setBlockAt(int wx, int wy, int wz, int type) {
     // камня/земли/досок больше не запускает тяжёлый пересчёт освещения региона.
     if (blockLightRelevant && !lightEmitterChanged) {
         onBlockChangedGlobal(wx, wy, wz, false, true);
-    } else if (!lightEmitterChanged) {
-        // No block-light rebuild is pending; refresh the edited chunk and
-        // border neighbours through the coalescing interaction-mesh queue.
+    } else if (!lightEmitterChanged && !skyLightRelevant) {
+        // No light rebuild is pending; refresh the edited chunk and border
+        // neighbours through the coalescing interaction-mesh queue.
         rebuildChunkMeshesImmediatelyAround(cx, cz, lx, lz);
     }
 }
@@ -4874,6 +4874,9 @@ void rebuildChunkMeshesImmediatelyAround(int cx, int cz, int lx, int lz) {
 
 void processPendingInteractionMeshRebuilds(int maxPerFrame) {
     if (pendingInteractionMeshRebuildChunks.empty()) return;
+    // Do not bake partially updated block-light data into a chunk mesh.
+    if (activeBlockLightUpdate.active || !pendingBlockLightChanges.empty() ||
+        activeBlockLightRegionRebuild.active || !pendingBlockLightRegionRebuilds.empty()) return;
 
     const double now = glfwGetTime();
     constexpr double MIN_SECONDS_BETWEEN_INTERACTION_MESH_BUILDS = 0.045;
@@ -4914,6 +4917,11 @@ void scheduleChunkMeshRebuildRegion(const LightRegion& rawRegion) {
 }
 
 void processPendingLightMeshRebuilds(int maxPerFrame) {
+    // Sky-light updates can enqueue meshes while a block-light region is still
+    // being recalculated. Wait so the rebuilt mesh contains the final lighting.
+    if (activeBlockLightUpdate.active || !pendingBlockLightChanges.empty() ||
+        activeBlockLightRegionRebuild.active || !pendingBlockLightRegionRebuilds.empty()) return;
+
     int processed = 0;
     while (processed < maxPerFrame && !pendingLightMeshRebuildChunks.empty()) {
         glm::ivec2 chunkPos = pendingLightMeshRebuildChunks.front();

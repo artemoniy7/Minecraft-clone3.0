@@ -3336,7 +3336,7 @@ void drawHUD(int screenW, int screenH, float currentTime)
         (HOTBAR_SLOTS - 1) * SLOT_SPACING;
 
     const int startX = (screenW - totalWidth) / 2;
-    const int startY = screenH - SLOT_SIZE - 5;
+    const int startY = screenH - SLOT_SIZE - static_cast<int>(std::lround(5.0f * hudScale));
 
     // =========================================================
     // SAVE OPENGL STATE

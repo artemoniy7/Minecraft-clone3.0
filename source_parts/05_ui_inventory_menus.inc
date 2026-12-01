@@ -910,6 +910,9 @@ void loadHUDTextures() {
     heartHalfTexture  = loadUITexture("textures/heart_half.png");
     hotbarSelTexture  = loadUITexture("textures/hotbar_sel.png");
     heartContTexture  = loadUITexture("textures/heart_cont.png");
+    foodEmptyTexture = loadUITexture("textures/Food_empty.png");
+    foodFullTexture = loadUITexture("textures/Food_full.png");
+    foodHalfTexture = loadUITexture("textures/Food_half.png");
     inventoryTexture  = loadUITexture("textures/creative_inventory.png");
     inventoryScrollerTexture = loadUITexture("textures/scroller.png");
     inventoryScrollerDisabledTexture = loadUITexture("textures/disable_scroller.png");
@@ -1673,6 +1676,41 @@ void drawHUD(int screenW, int screenH, float currentTime)
                 screenW,
                 screenH
             );
+        }
+    }
+
+    // =========================================================
+    // DRAW HUNGER (right side of the hotbar, opposite the hearts)
+    // =========================================================
+    if (foodEmptyTexture != 0) {
+        const int FOOD_SIZE = HEART_SIZE;
+        const int FOOD_SPACING = HEART_SPACING;
+        const int foodTotal = MAX_PLAYER_HUNGER / 2;
+        const int foodWidth = foodTotal * FOOD_SIZE + (foodTotal - 1) * FOOD_SPACING;
+        const int foodX = startX + totalWidth - foodWidth;
+        const int foodY = heartsY;
+
+        // Low food levels make the hunger icons wobble, like Minecraft's HUD.
+        const bool foodIsLow = playerHunger <= 6;
+        for (int i = 0; i < foodTotal; ++i) {
+            float shakeY = 0.0f;
+            if (foodIsLow) {
+                const float intensity = (playerHunger <= 2) ? 3.0f : 1.8f;
+                shakeY = std::sin(currentTime * 19.0f + i * 2.35f) * intensity;
+            }
+            const int x = foodX + i * (FOOD_SIZE + FOOD_SPACING);
+            const float y = static_cast<float>(foodY) + shakeY;
+
+            drawRectangle(x, y, FOOD_SIZE, FOOD_SIZE, foodEmptyTexture, screenW, screenH);
+
+            const int foodInIcon = playerHunger - i * 2;
+            unsigned int foodTexture = 0;
+            if (foodInIcon >= 2) foodTexture = foodFullTexture;
+            else if (foodInIcon == 1) foodTexture = foodHalfTexture;
+
+            if (foodTexture != 0) {
+                drawRectangle(x, y, FOOD_SIZE, FOOD_SIZE, foodTexture, screenW, screenH);
+            }
         }
     }
 

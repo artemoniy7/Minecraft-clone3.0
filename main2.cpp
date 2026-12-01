@@ -2936,6 +2936,62 @@ void drawDimOverlay(int screenW, int screenH, float alpha) {
     glDisable(GL_BLEND);
 }
 
+struct InventoryLayout {
+    float scale = 1.0f;
+    float resolutionScale = 1.0f;
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+    int slotWidth = 0;
+    int slotHeight = 0;
+    int listStartX = 0;
+    int listStartY = 0;
+    int playerInventoryStartX = 0;
+    int playerInventoryStartY = 0;
+    int hotbarStartX = 0;
+    int hotbarStartY = 0;
+    int itemSpacing = 0;
+    int scrollTrackX = 0;
+    int scrollTrackTop = 0;
+    int scrollTrackBottom = 0;
+    int scrollWidth = 0;
+    int scrollHeight = 0;
+};
+
+InventoryLayout calculateInventoryLayout(int screenW, int screenH) {
+    InventoryLayout layout;
+    // 1920x1080 is the reference resolution. A single uniform scale keeps
+    // the inventory proportions intact on ultrawide and high-DPI displays.
+    layout.resolutionScale = std::min(
+        static_cast<float>(screenW) / 1920.0f,
+        static_cast<float>(screenH) / 1080.0f);
+    layout.scale = 2.6f * layout.resolutionScale;
+
+    layout.width = static_cast<int>(std::lround(195.0f * layout.scale));
+    layout.height = static_cast<int>(std::lround(136.0f * layout.scale));
+    layout.x = (screenW - layout.width) / 2;
+    layout.y = (screenH - layout.height) / 2;
+
+    layout.slotWidth = static_cast<int>(std::lround(18.0f * layout.scale));
+    layout.slotHeight = static_cast<int>(std::lround(18.0f * layout.scale));
+    layout.itemSpacing = std::max(1, static_cast<int>(std::lround(layout.scale)));
+
+    layout.listStartX = layout.x + static_cast<int>(std::lround(8.0f * layout.scale));
+    layout.listStartY = layout.y + static_cast<int>(std::lround(17.0f * layout.scale));
+    layout.playerInventoryStartX = layout.listStartX;
+    layout.playerInventoryStartY = layout.y + static_cast<int>(std::lround(58.0f * layout.scale));
+    layout.hotbarStartX = layout.x + static_cast<int>(std::lround(6.0f * layout.scale));
+    layout.hotbarStartY = layout.y + static_cast<int>(std::lround(111.0f * layout.scale));
+
+    layout.scrollTrackX = layout.x + static_cast<int>(std::lround(174.0f * layout.scale)) + 1;
+    layout.scrollTrackTop = layout.y + static_cast<int>(std::lround(17.0f * layout.scale));
+    layout.scrollTrackBottom = layout.y + static_cast<int>(std::lround(126.0f * layout.scale));
+    layout.scrollWidth = std::max(1, static_cast<int>(std::lround(12.0f * layout.scale)));
+    layout.scrollHeight = std::max(1, static_cast<int>(std::lround(15.0f * layout.scale)));
+    return layout;
+}
+
 void syncInventoryHotbarFromGameHotbar() {
     for (int i = 0; i < 9; ++i) {
         playerInventoryItems[27 + i] = playerInventoryItems[27 + i];
@@ -2946,12 +3002,11 @@ void syncInventoryHotbarFromGameHotbar() {
 void renderInventory(int screenW, int screenH) {
     if (!inventoryTexture) return;
     
-    constexpr float INVENTORY_UI_SCALE = 2.6f;
-    const int INV_W = static_cast<int>(195.0f * INVENTORY_UI_SCALE);
-    const int INV_H = static_cast<int>(136.0f * INVENTORY_UI_SCALE);
-    
-    int posX = (screenW - INV_W) / 2;
-    int posY = (screenH - INV_H) / 2;
+    const InventoryLayout layout = calculateInventoryLayout(screenW, screenH);
+    const int INV_W = layout.width;
+    const int INV_H = layout.height;
+    const int posX = layout.x;
+    const int posY = layout.y;
     
     // Сохраняем состояния OpenGL
     GLboolean depthEnabled = glIsEnabled(GL_DEPTH_TEST);
@@ -2994,10 +3049,10 @@ void renderInventory(int screenW, int screenH) {
                   inventoryTexture, screenW, screenH);
     
     // Вычисляем размеры слотов
-    const float scaleX = INV_W / 195.0f;
-    const float scaleY = INV_H / 136.0f;
-    const int slotW = static_cast<int>(18.0f * scaleX);
-    const int slotH = static_cast<int>(18.0f * scaleY);
+    const float scaleX = layout.scale;
+    const float scaleY = layout.scale;
+    const int slotW = layout.slotWidth;
+    const int slotH = layout.slotHeight;
     
     const glm::mat4 blockPreviewProj = glm::perspective(glm::radians(25.0f), 1.0f, 0.01f, 100.0f);
     const glm::mat4 blockPreviewView = glm::lookAt(
@@ -3013,8 +3068,8 @@ void renderInventory(int screenW, int screenH) {
     for (const auto& kv : itemTypes) allItemIds.push_back(kv.first);
     std::sort(allItemIds.begin(), allItemIds.end());
     
-    const int listStartX = posX + static_cast<int>(8.0f * scaleX);
-    const int listStartY = posY + static_cast<int>(17.0f * scaleY);
+    const int listStartX = layout.listStartX;
+    const int listStartY = layout.listStartY;
     const int listCols = 9;
     const int listRowsVisible = 5;
     
@@ -3030,8 +3085,8 @@ void renderInventory(int screenW, int screenH) {
             if (idx < 0 || idx >= static_cast<int>(allItemIds.size())) continue;
             
             const int itemId = allItemIds[idx];
-            const int itemSpacingX = 1; // Отступ между предметами по X
-            const int itemSpacingY = 1; // Отступ между предметами по Y
+            const int itemSpacingX = layout.itemSpacing;
+            const int itemSpacingY = layout.itemSpacing;
             const int x = listStartX + col * (slotW + itemSpacingX);
             const int y = listStartY + row * (slotH + itemSpacingY);
             const int itemPadding = std::max(1, std::min(slotW, slotH) / 8);
@@ -3078,8 +3133,8 @@ void renderInventory(int screenW, int screenH) {
     // === Рисуем слоты инвентаря игрока (3x9) ===
     syncInventoryHotbarFromGameHotbar();
     
-    const int playerInvStartX = posX + static_cast<int>(8.0f * scaleX);
-    const int playerInvStartY = posY + static_cast<int>(58.0f * scaleY);
+    const int playerInvStartX = layout.playerInventoryStartX;
+    const int playerInvStartY = layout.playerInventoryStartY;
     
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 9; ++col) {
@@ -3132,24 +3187,24 @@ void renderInventory(int screenW, int screenH) {
                 std::string countStr = std::to_string(playerInventoryItems[idx].count);
                 drawMinecraftText(
                     countStr,
-                    x + slotW - measureMinecraftTextWidth(countStr, 1.5f) - 2,
-                    y + slotH - 12,
-                    1.5f, screenW, screenH,
+                    x + slotW - measureMinecraftTextWidth(countStr, 1.5f * layout.resolutionScale) - static_cast<int>(std::lround(2.0f * layout.resolutionScale)),
+                    y + slotH - static_cast<int>(std::lround(12.0f * layout.resolutionScale)),
+                    1.5f * layout.resolutionScale, screenW, screenH,
                     glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
             }
         }
     }
     
     // === Рисуем хотбар в инвентаре (последние 9 слотов) ===
-    const int hbStartX = posX + static_cast<int>(6.0f * scaleX);
-    const int hbStartY = posY + static_cast<int>(111.0f * scaleY);
+    const int hbStartX = layout.hotbarStartX;
+    const int hbStartY = layout.hotbarStartY;
     
     for (int i = 0; i < 9; ++i) {
         const int invIdx = 27 + i;
         if (playerInventoryItems[invIdx].blockType == 0) continue;
         
         const int itemId = playerInventoryItems[invIdx].blockType;
-        const int x = hbStartX + i * slotW + 8;
+        const int x = hbStartX + i * slotW + static_cast<int>(std::lround(8.0f * layout.resolutionScale));
         const int y = hbStartY;
         const int itemPadding = std::max(1, std::min(slotW, slotH) / 8);
         const int itemSize = std::max(8, std::min(slotW, slotH) - itemPadding * 2);
@@ -3194,9 +3249,9 @@ void renderInventory(int screenW, int screenH) {
             std::string countStr = std::to_string(playerInventoryItems[invIdx].count);
             drawMinecraftText(
                 countStr,
-                x + slotW - measureMinecraftTextWidth(countStr, 1.5f) - 8,
-                y + slotH - 24,
-                2.1f, screenW, screenH,
+                x + slotW - measureMinecraftTextWidth(countStr, 1.5f * layout.resolutionScale) - static_cast<int>(std::lround(8.0f * layout.resolutionScale)),
+                y + slotH - static_cast<int>(std::lround(24.0f * layout.resolutionScale)),
+                2.1f * layout.resolutionScale, screenW, screenH,
                 glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
         }
     }
@@ -3207,12 +3262,12 @@ void renderInventory(int screenW, int screenH) {
     if (scrollTex == 0) scrollTex = inventoryScrollerTexture;
     
     if (scrollTex != 0) {
-        const int trackX = posX + static_cast<int>(174.0f * scaleX) + 1;
-        const int trackTopY = posY + static_cast<int>(17.0f * scaleY);
-        const int trackBottomY = posY + static_cast<int>(126.0f * scaleY);
+        const int trackX = layout.scrollTrackX;
+        const int trackTopY = layout.scrollTrackTop;
+        const int trackBottomY = layout.scrollTrackBottom;
         const int trackH = std::max(1, trackBottomY - trackTopY);
-        const int scrollerW = std::max(8, static_cast<int>((186.0f - 174.0f) * scaleX));
-        const int scrollerH = std::max(8, static_cast<int>(15.0f * scaleY));
+        const int scrollerW = layout.scrollWidth;
+        const int scrollerH = layout.scrollHeight;
         
         int scrollerY = trackTopY;
         if (canScroll) {

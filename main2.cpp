@@ -2998,7 +2998,7 @@ void syncInventoryHotbarFromGameHotbar() {
 }
 
 // Adjust this value to change item preview size inside inventory slots.
-constexpr float INVENTORY_ITEM_PREVIEW_SCALE = 0.78f;
+constexpr float INVENTORY_ITEM_PREVIEW_SCALE = 0.95f;
 
 // Рисует инвентарь по центру экрана
 void renderInventory(int screenW, int screenH) {

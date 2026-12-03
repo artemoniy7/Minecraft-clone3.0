@@ -7853,7 +7853,7 @@ void main() {
     float faceShade = 0.80;
     if (n.y > 0.5) faceShade = 1.0;
     else if (n.y < -0.5) faceShade = 0.50;
-    else if (abs(n.x) > 0.5) faceShade = 0.60;
+    else if (abs(n.x) > 0.5) faceShade = 0.68;
 
     // GUI block previews use bright, stable lighting independent of the world.
     if (u_guiPreviewLighting == 1) {
@@ -7895,7 +7895,8 @@ void evaluateDayNightCycle(float t, glm::vec3& sunDir, float& sunInt, float& amb
     // otherwise sunset gets dark while the sun is still visibly above ground.
     float daylight = glm::smoothstep(-0.18f, 0.22f, sunDir.y);
     sunInt = 0.05f + daylight * 0.95f;
-    amb = 0.02f + daylight * 0.36f;
+    // Brighter daylight: keep the night baseline, but raise ambient fill at noon.
+    amb = 0.02f + daylight * 0.52f;
 
     const glm::vec3 nightSky(0.01f, 0.015f, 0.045f);
     const glm::vec3 daySky(0.53f, 0.81f, 0.92f);

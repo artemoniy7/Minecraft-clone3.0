@@ -330,29 +330,15 @@ glm::vec3 applyCollision(const glm::vec3& oldFeetPos, const glm::vec3& delta) {
     }
     actualDelta.z = newFeetPos.z - oldFeetPos.z;
     
-    // Проверяем, были ли мы в воздухе до обработки Y
-    bool wasFalling = playerVelocity.y < 0.0f && !wasOnGround;
-    
     // Проверяем, находимся ли мы в воде (по голове или ногам)
     bool inWater = isPlayerInWater();
     
     // Обработка Y
     newFeetPos.y += delta.y;
-    if (checkPlayerCollision(newFeetPos)) {
-        // Урон от падения — ТОЛЬКО если не в воде
-        if (wasFalling && fallDistance > MIN_FALL_DAMAGE_HEIGHT && !inWater) {
-            float damage = calculateFallDamage(fallDistance);
-            if (damage > 0) {
-                applyDamage(static_cast<int>(damage));
-            }
-        }
-        
-        // Обнуляем вертикальную скорость при столкновении
-        if (delta.y > 0.0f) playerVelocity.y = 0.0f;
-        else if (delta.y < 0.0f) playerVelocity.y = 0.0f;
-        
-        // Сброс расстояния падения при приземлении
-        fallDistance = 0.0f;
+    bool hitVerticalCollision = checkPlayerCollision(newFeetPos);
+    if (hitVerticalCollision) {
+        // Обнуляем вертикальную скорость при столкновении.
+        playerVelocity.y = 0.0f;
         
         // Точное размещение на поверхности
         newFeetPos.y = oldFeetPos.y;
@@ -367,22 +353,35 @@ glm::vec3 applyCollision(const glm::vec3& oldFeetPos, const glm::vec3& delta) {
     }
     actualDelta.y = newFeetPos.y - oldFeetPos.y;
     
-    // Обновление состояния "на земле"
+    // Обновление состояния "на земле".
+    // Вертикальное столкновение при движении вниз тоже считается приземлением:
+    // проверка isOnGroundCheck сама по себе иногда срабатывает на кадр раньше.
     bool wasOnGroundPrevious = wasOnGround;
-    isOnGround = isOnGroundCheck(newFeetPos);
+    isOnGround = isOnGroundCheck(newFeetPos) || (hitVerticalCollision && delta.y < 0.0f);
+    
+    const bool landedThisFrame = !wasOnGroundPrevious && isOnGround && playerVelocity.y <= 0.0f;
+    if (landedThisFrame) {
+        // Берём максимальную дистанцию: это покрывает как обычное падение,
+        // так и случай, когда проверка земли обнаружила блок до коллизии.
+        const float actualFallDistance = std::max(fallDistance, lastGroundY - newFeetPos.y);
+        if (!inWater && actualFallDistance > MIN_FALL_DAMAGE_HEIGHT) {
+            const int damage = static_cast<int>(calculateFallDamage(actualFallDistance));
+            if (damage > 0) applyDamage(damage);
+        }
+    }
     
     // Отслеживание дистанции падения
     if (!isOnGround && wasOnGroundPrevious) {
         // Начало падения
-        lastGroundY = newFeetPos.y;
+        lastGroundY = oldFeetPos.y;
         fallDistance = 0.0f;
     } else if (!isOnGround && !wasOnGroundPrevious) {
-        // В воздухе - обновляем дистанцию падения (но не в воде)
+        // В воздухе — обновляем дистанцию падения (но не в воде)
         if (!inWater) {
-            fallDistance = lastGroundY - newFeetPos.y;
+            fallDistance = std::max(fallDistance, lastGroundY - newFeetPos.y);
         }
     } else if (isOnGround) {
-        // На земле - сбрасываем
+        // На земле — сбрасываем после обработки приземления
         fallDistance = 0.0f;
         lastGroundY = newFeetPos.y;
     }

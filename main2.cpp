@@ -7862,15 +7862,15 @@ void main() {
 
     float ambientFactor = (u_guiPreviewLighting == 1)
         ? 1.0
-        : mix(0.10, 1.0, pow(vertexLight, 1.15));
+        : mix(0.40, 1.0, pow(vertexLight, 1.15));
     float dayFactor = mix(0.55, 1.0, clamp(u_sunIntensity, 0.0, 1.0));
     float sunLighting = u_ambientBase * ambientFactor * faceShade * dayFactor;
 
-    // Блочный свет (факелы/лампы) не должен полностью гаснуть ночью.
-    // Оставляем мягкую кривую, чтобы в темноте источники света выглядели ярко,
-    // а днём не пересвечивали поверхность.
+    // Блочный свет остаётся заметным ночью, но почти не конкурирует
+    // с естественным дневным освещением.
     float emissiveLighting = pow(blockLightOnly, 1.35) * 0.95;
-    float lighting = max(sunLighting, emissiveLighting);
+    float blockLightContribution = emissiveLighting * (1.0 - sunLighting);
+    float lighting = max(sunLighting, blockLightContribution);
 
     if (u_isWater==1) lighting = max(lighting, mix(0.16, 0.045, pow(clamp(BlockLightLevel, 0.0, 1.0), 0.42)));
     FragColor = vec4(color.rgb * lighting, color.a);
@@ -7896,7 +7896,7 @@ void evaluateDayNightCycle(float t, glm::vec3& sunDir, float& sunInt, float& amb
     float daylight = glm::smoothstep(-0.18f, 0.22f, sunDir.y);
     sunInt = 0.05f + daylight * 0.95f;
     // Brighter daylight: keep the night baseline, but raise ambient fill at noon.
-    amb = 0.02f + daylight * 0.52f;
+    amb = 0.025f + daylight * 0.60f;
 
     const glm::vec3 nightSky(0.01f, 0.015f, 0.045f);
     const glm::vec3 daySky(0.53f, 0.81f, 0.92f);

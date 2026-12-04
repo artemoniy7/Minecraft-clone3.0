@@ -7390,6 +7390,7 @@ void renderCelestialBodies(float currentTime, const glm::vec3& sunDir) {
 void renderCloudLayer(float currentTime) {
     if (!cloudVAO || !cloudTexture) return;
     glUniform1i(u_useBiomeTint_location, 0);
+    glUniform1i(glGetUniformLocation(shaderProgram, "u_isCloud"), 1);
     const float cloudSpeed = 0.45f;
     glm::mat4 cloudModel = glm::translate(glm::mat4(1.0f), glm::vec3(currentTime * cloudSpeed, 0.0f, 0.0f));
     glUniformMatrix4fv(u_modelLoc, 1, GL_FALSE, glm::value_ptr(cloudModel));
@@ -7400,6 +7401,7 @@ void renderCloudLayer(float currentTime) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDrawArrays(GL_TRIANGLES, 0, 12);
+    glUniform1i(glGetUniformLocation(shaderProgram, "u_isCloud"), 0);
     glDisable(GL_BLEND);
     glBindVertexArray(0);
     glUniformMatrix4fv(u_modelLoc, 1, GL_FALSE, glm::value_ptr(glm::mat4(1.0f)));
@@ -7816,7 +7818,7 @@ void main() {
 const char *fragmentShaderSource = R"(
 #version 330 core
 in vec2 TexCoord; out vec4 FragColor;
-uniform sampler2D ourTexture; uniform float u_time; uniform int u_isWater; uniform int u_isRain;
+uniform sampler2D ourTexture; uniform float u_time; uniform int u_isWater; uniform int u_isRain; uniform int u_isCloud;
 uniform vec3 u_sunDir; uniform float u_sunIntensity; uniform float u_ambientBase; uniform int u_guiPreviewLighting;
 in vec3 FragPos; in vec3 Normal; in float LightLevel; in float BlockLightLevel; in vec3 BiomeTint;
 void main() {
@@ -7871,6 +7873,8 @@ void main() {
     float emissiveLighting = pow(blockLightOnly, 1.35) * 0.95;
     float blockLightContribution = emissiveLighting * (1.0 - sunLighting);
     float lighting = max(sunLighting, blockLightContribution);
+    // Облака — часть неба, поэтому не затемняем их освещением блоков и граней.
+    if (u_isCloud == 1) lighting = 1.0;
 
     if (u_isWater==1) lighting = max(lighting, mix(0.16, 0.045, pow(clamp(BlockLightLevel, 0.0, 1.0), 0.42)));
     FragColor = vec4(color.rgb * lighting, color.a);

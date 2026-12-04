@@ -359,10 +359,13 @@ glm::vec3 applyCollision(const glm::vec3& oldFeetPos, const glm::vec3& delta) {
     bool wasOnGroundPrevious = wasOnGround;
     isOnGround = isOnGroundCheck(newFeetPos) || (hitVerticalCollision && delta.y < 0.0f);
     
-    const bool landedThisFrame = !wasOnGroundPrevious && isOnGround && playerVelocity.y <= 0.0f;
+    // Приземлением считаем и прямую вертикальную коллизию вниз.
+    // Это важно, если за один кадр игрок успел начать падать и коснуться пола:
+    // переход wasOnGround=false -> true в таком случае может вообще не произойти.
+    const bool landedThisFrame =
+        (hitVerticalCollision && delta.y < 0.0f) ||
+        (!wasOnGroundPrevious && isOnGround && playerVelocity.y <= 0.0f);
     if (landedThisFrame) {
-        // Берём максимальную дистанцию: это покрывает как обычное падение,
-        // так и случай, когда проверка земли обнаружила блок до коллизии.
         const float actualFallDistance = std::max(fallDistance, lastGroundY - newFeetPos.y);
         if (!inWater && actualFallDistance > MIN_FALL_DAMAGE_HEIGHT) {
             const int damage = static_cast<int>(calculateFallDamage(actualFallDistance));
@@ -5019,11 +5022,23 @@ void applyDamage(int damage) {
         // Здесь можно добавить логику смерти (респавн и т.д.)
         std::cout << "Player died!" << std::endl;
         
-        // Временный респавн: восстанавливаем здоровье и телепортируем на спавн
+        // Респавн: восстанавливаем здоровье, голод и состояние выживания.
         playerHealth = MAX_PLAYER_HEALTH;
+        playerFood = MAX_PLAYER_FOOD;
+        playerSaturation = 5.0f;
+        playerExhaustion = 0.0f;
+        naturalRegenerationTimer = 0.0f;
+        starvationTimer = 0.0f;
+
         cameraPos = glm::vec3(0.0f, 200.0f, 0.0f);
         playerVelocity = glm::vec3(0.0f);
         fallDistance = 0.0f;
+        lastGroundY = cameraPos.y - EYE_HEIGHT;
+        wasOnGround = false;
+        isOnGround = false;
+        invulnerabilityTimer = 0.0f;
+        jumpKeyWasPressed = false;
+        heldJumpRepeatTimer = 0.0f;
         placePlayerOnGround();
     }
 }

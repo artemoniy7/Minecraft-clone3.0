@@ -6760,6 +6760,7 @@ void renderGame(int screenW, int screenH, float currentTime) {
     glm::vec3 sunDir, skyColor;
     float sunIntensity, ambientBase;
     evaluateDayNightCycle(currentTime, sunDir, sunIntensity, ambientBase, skyColor);
+    const float cloudDayBlend = glm::smoothstep(0.12f, 0.82f, sunIntensity);
     if (isRaining) {
         float dayBlend = glm::clamp((sunIntensity - 0.2f) / 0.8f, 0.0f, 1.0f);
         glm::vec3 rainyDaySky(0.40f, 0.42f, 0.45f);
@@ -6809,6 +6810,12 @@ void renderGame(int screenW, int screenH, float currentTime) {
     glUniform3fv(u_sunDir_location, 1, glm::value_ptr(sunDir));
     glUniform1f(u_sunIntensity_location, sunIntensity);
     glUniform1f(u_ambientBase_location, ambientBase);
+    const glm::vec3 cloudNightTint(0.30f, 0.32f, 0.38f);
+    const glm::vec3 cloudDayTint = isRaining
+        ? glm::vec3(0.58f, 0.60f, 0.63f)
+        : glm::vec3(1.0f, 1.0f, 1.0f);
+    const glm::vec3 cloudTint = glm::mix(cloudNightTint, cloudDayTint, cloudDayBlend);
+    glUniform3fv(glGetUniformLocation(shaderProgram, "u_cloudTint"), 1, glm::value_ptr(cloudTint));
     renderCloudLayer(currentTime);
     renderRainLayer(currentTime);
 
@@ -6915,6 +6922,18 @@ void renderGame(int screenW, int screenH, float currentTime) {
     
     // Хотбар и сердца всегда остаются видимыми; инвентарь рисуется поверх них.
     drawHUD(screenW, screenH, currentTime);
+
+    // Координаты игрока в стиле отладочного экрана Minecraft.
+    const glm::vec3 playerFeetPos = cameraPos - glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
+    const std::string coordinatesText = "XYZ: " +
+        std::to_string(static_cast<int>(std::floor(playerFeetPos.x))) + " / " +
+        std::to_string(static_cast<int>(std::floor(playerFeetPos.y))) + " / " +
+        std::to_string(static_cast<int>(std::floor(playerFeetPos.z)));
+    const float coordinateScale = std::max(1.25f,
+        std::min(static_cast<float>(screenW) / 1920.0f,
+                 static_cast<float>(screenH) / 1080.0f) * 2.0f);
+    drawMinecraftText(coordinatesText, 12.0f, 12.0f, coordinateScale,
+                      screenW, screenH, glm::vec4(1.0f), true);
 
     if (currentState == GameState::CREATIVE_INVENTORY) {
         drawDimOverlay(screenW, screenH, 0.6f);
@@ -7818,7 +7837,7 @@ void main() {
 const char *fragmentShaderSource = R"(
 #version 330 core
 in vec2 TexCoord; out vec4 FragColor;
-uniform sampler2D ourTexture; uniform float u_time; uniform int u_isWater; uniform int u_isRain; uniform int u_isCloud;
+uniform sampler2D ourTexture; uniform float u_time; uniform int u_isWater; uniform int u_isRain; uniform int u_isCloud; uniform vec3 u_cloudTint;
 uniform vec3 u_sunDir; uniform float u_sunIntensity; uniform float u_ambientBase; uniform int u_guiPreviewLighting;
 in vec3 FragPos; in vec3 Normal; in float LightLevel; in float BlockLightLevel; in vec3 BiomeTint;
 void main() {
@@ -7830,6 +7849,7 @@ void main() {
     }
     vec4 color = texture(ourTexture, uv);
     color.rgb *= BiomeTint;
+    if (u_isCloud == 1) color.rgb *= u_cloudTint;
     if (u_isWater==1) {
         float depthFactor = clamp(BlockLightLevel, 0.0, 1.0);
         vec3 shallowTint = vec3(0.28, 0.52, 0.72);

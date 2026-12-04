@@ -6923,22 +6923,28 @@ void renderGame(int screenW, int screenH, float currentTime) {
     // Хотбар и сердца всегда остаются видимыми; инвентарь рисуется поверх них.
     drawHUD(screenW, screenH, currentTime);
 
-    // Координаты игрока в стиле отладочного экрана Minecraft.
+    if (currentState == GameState::CREATIVE_INVENTORY) {
+        drawDimOverlay(screenW, screenH, 0.6f);
+        renderInventory(screenW, screenH);
+    }
+
+    // Координаты рисуем последними среди элементов HUD, чтобы их не перекрывали меню и хотбар.
+    loadMinecraftFontAssets();
     const glm::vec3 playerFeetPos = cameraPos - glm::vec3(0.0f, EYE_HEIGHT, 0.0f);
     const std::string coordinatesText = "XYZ: " +
         std::to_string(static_cast<int>(std::floor(playerFeetPos.x))) + " / " +
         std::to_string(static_cast<int>(std::floor(playerFeetPos.y))) + " / " +
         std::to_string(static_cast<int>(std::floor(playerFeetPos.z)));
-    const float coordinateScale = std::max(1.25f,
+    const float coordinateScale = std::max(2.0f,
         std::min(static_cast<float>(screenW) / 1920.0f,
-                 static_cast<float>(screenH) / 1080.0f) * 2.0f);
-    drawMinecraftText(coordinatesText, 12.0f, 12.0f, coordinateScale,
-                      screenW, screenH, glm::vec4(1.0f), true);
-
-    if (currentState == GameState::CREATIVE_INVENTORY) {
-        drawDimOverlay(screenW, screenH, 0.6f);
-        renderInventory(screenW, screenH);
-    }
+                 static_cast<float>(screenH) / 1080.0f) * 2.5f);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    drawMinecraftText(coordinatesText, 18.0f, 18.0f, coordinateScale,
+                      screenW, screenH, glm::vec4(1.0f, 1.0f, 1.0f, 1.0f), true);
+    glDepthMask(GL_TRUE);
     
     // Рисуем прицел только в обычной игре.
     if (currentState != GameState::CREATIVE_INVENTORY && currentState != GameState::PAUSE_MENU) {
